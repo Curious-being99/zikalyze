@@ -122,10 +122,8 @@ export const useAuth = () => {
     return { error: null };
   }, []);
 
-  // Get current private key (for display/export)
-  const getPrivateKey = useCallback((): string | null => {
-    try {
-      const savedD  // The private key is intentionally never retained in browser storage.
+  // Private keys are returned only at wallet creation/import time and are never
+  // retained by this hook or recoverable from browser storage.
   const getPrivateKey = useCallback((): string | null => null, []);
 
   return {
