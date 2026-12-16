@@ -415,14 +415,7 @@ const SignInForm = () => {
 const Auth = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { isSignedIn } = useAuth();
   const isNativeApp = useIsNativeApp();
-
-  useEffect(() => {
-    if (isSignedIn) {
-      navigate("/dashboard");
-    }
-  }, [isSignedIn, navigate]);
 
   return (
     <main className="h-[100dvh] overflow-hidden bg-background flex items-center justify-center p-3 sm:p-4 safe-area-inset-top">
