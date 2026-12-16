@@ -1824,7 +1824,7 @@ export function calculateFinalBias(data: {
   priceChange: number;
   pricePosition: number;
   volumeStrength: string;
-  fearGreed: number;
+  fearGreed?: number;
   institutionalBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
   onChainTrend: 'OUTFLOW' | 'INFLOW' | 'NEUTRAL';
 }): { bias: 'LONG' | 'SHORT' | 'NEUTRAL'; confidence: number; insights: string[] } {
@@ -1872,10 +1872,10 @@ export function calculateFinalBias(data: {
   }
 
   // 3. FEAR & GREED (weight: 2) — Trend Following: Don't trade against the trend 📉📈
-  if (fearGreed < 25) { 
+  if (fearGreed !== undefined && fearGreed < 25) { 
     bearishPoints += 2; 
     insights.push('😱 Extreme Fear — Follow Trend SELL'); 
-  } else if (fearGreed > 75) { 
+  } else if (fearGreed !== undefined && fearGreed > 75) { 
     bullishPoints += 2; 
     insights.push('🤑 Extreme Greed — Follow Trend BUY'); 
   }
