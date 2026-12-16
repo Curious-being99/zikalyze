@@ -512,12 +512,19 @@ export function calculateRegimeWeightedConsensus(
   
   const range = high24h - low24h;
   
+  // If no validated neural model is available, use only the transparent
+  // algorithmic score. Never give untrained weights influence over a trade.
+  const neuralAvailable = neuralConfidence > 0 && neuralDirection !== 'NEUTRAL';
   // Determine weights based on regime
   let algorithmWeight: number;
   let neuralWeight: number;
   let masterControl: 'ALGORITHM' | 'NEURAL_NETWORK';
   
-  if (adxResult.regime === 'TRENDING') {
+  if (!neuralAvailable) {
+    algorithmWeight = 1;
+    neuralWeight = 0;
+    masterControl = 'ALGORITHM';
+  } else if (adxResult.regime === 'TRENDING') {
     // TRENDING: Algorithm is primary (70%), Neural as filter
     algorithmWeight = 0.70;
     neuralWeight = 0.30;
@@ -539,7 +546,7 @@ export function calculateRegimeWeightedConsensus(
   let skipTrade = false;
   let skipReason: string | undefined;
   
-  if (adxResult.regime === 'TRENDING') {
+  if (neuralAvailable && adxResult.regime === 'TRENDING') {
     // Calculate effective threshold based on algorithmic confidence
     const algorithmBonus = algorithmConfidence > HIGH_ALGO_CONFIDENCE_THRESHOLD ? THRESHOLD_RELAXATION : 0;
     const effectiveThreshold = BASE_NEURAL_THRESHOLD - algorithmBonus;
