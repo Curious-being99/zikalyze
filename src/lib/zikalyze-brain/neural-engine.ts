@@ -466,6 +466,7 @@ export class ZikalyzeNeuralNetwork {
     lastLoss: number;
     totalPredictions: number;
     pendingPredictions: number;
+    validatedPredictions: number;
     accuracy: number;
   } {
     const validated = this.predictionHistory.filter(r => r.outcome !== 'PENDING');
@@ -476,6 +477,7 @@ export class ZikalyzeNeuralNetwork {
       lastLoss: this.weights.lastTrainingLoss,
       totalPredictions: this.predictionHistory.length,
       pendingPredictions: this.predictionHistory.filter(r => r.outcome === 'PENDING').length,
+      validatedPredictions: validated.length,
       accuracy: validated.length > 0 ? (correct / validated.length) * 100 : 0
     };
   }
@@ -1163,7 +1165,26 @@ export class HybridConfirmationSystem {
     features: number[],
     newsTexts?: string[]
   ): HybridConfirmationResult {
-    // Get neural network prediction
+    // Never treat randomly initialized weights as a trained market model.
+    // Require a meaningful number of independently validated outcomes first.
+    const trainingStats = this.neuralEngine.neuralNetwork.getStats();
+    const MIN_VALIDATED_OUTCOMES = 100;
+    if (trainingStats.validatedPredictions < MIN_VALIDATED_OUTCOMES) {
+      return {
+        algorithmBias: algorithmResult.bias,
+        algorithmConfidence: algorithmResult.confidence,
+        neuralDirection: 'NEUTRAL',
+        neuralConfidence: 0,
+        neuralReasoning: `Neural confirmation disabled: ${trainingStats.validatedPredictions}/${MIN_VALIDATED_OUTCOMES} validated outcomes. Initial weights are not evidence.`,
+        finalVerdict: 'NEUTRAL',
+        agreement: false,
+        confluenceLevel: 'WEAK',
+        combinedConfidence: algorithmResult.confidence,
+        recommendation: 'WAIT — the neural model is not sufficiently trained. Use the transparent rule-based analysis only.',
+        positionSizeMultiplier: 0,
+        timestamp: Date.now()
+      };
+    }
     const nnResult = this.neuralEngine.predict(features, newsTexts);
     
     // Check agreement
