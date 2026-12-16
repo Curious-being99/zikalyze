@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import * as React from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Brain, Zap, Play, RefreshCw, Activity, Copy, Check, History, ChevronDown, Clock, Trash2, X, ThumbsUp, ThumbsDown, TrendingUp, Award, WifiOff, Database, Cpu, BarChart3, Layers, Sparkles, LineChart, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -77,17 +78,17 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
   // Background streaming state (hidden, always running)
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamUpdateCount, setStreamUpdateCount] = useState(0);
-  const streamUpdateCountRef = useRef(0); // Use ref for console log to avoid infinite loops
+  const streamUpdateCountRef = React.useRef(0); // Use ref for console log to avoid infinite loops
   const [priceHistory, setPriceHistory] = useState<{ price: number; timestamp: number }[]>([]);
   const streamingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const priceHistoryRef = useRef<{ price: number; timestamp: number }[]>([]);
-  const backgroundStreamingRef = useRef(false);
+  const backgroundStreamingRef = React.useRef(false);
   
-  const charIndexRef = useRef(0);
+  const charIndexRef = React.useRef(0);
   const animationFrameRef = useRef<number | null>(null);
-  const lastFrameTimeRef = useRef(0);
+  const lastFrameTimeRef = React.useRef(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const completionScrollDoneRef = useRef(false);
+  const completionScrollDoneRef = React.useRef(false);
   
   // Comprehensive live market data (prices, on-chain, sentiment)
   const liveData = useLiveMarketData(crypto, price, change, high24h, low24h, volume);
@@ -220,7 +221,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
 
   // Auto-follow output only while the reader is already near the bottom.
   // Manual upward scrolling disables follow so new tokens never fight the user's gesture.
-  const autoFollowOutputRef = useRef(true);
+  const autoFollowOutputRef = React.useRef(true);
   const handleOutputScroll = useCallback(() => {
     const element = scrollContainerRef.current;
     if (!element) return;
