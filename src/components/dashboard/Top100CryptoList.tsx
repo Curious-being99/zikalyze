@@ -63,6 +63,7 @@ const CryptoRow = memo(({
   hasAlert, 
   flash,
   onSelect,
+  onOpenDetails,
   onOpenAlert,
   formatPrice,
   currencySymbol
@@ -72,6 +73,7 @@ const CryptoRow = memo(({
   hasAlert: boolean;
   flash: PriceFlash;
   onSelect: (symbol: string) => void;
+  onOpenDetails: (crypto: CryptoPrice) => void;
   onOpenAlert: (crypto: CryptoPrice, e: React.MouseEvent) => void;
   formatPrice: (p: number) => string;
   currencySymbol: string;
@@ -80,7 +82,7 @@ const CryptoRow = memo(({
   
   return (
     <tr
-      onClick={() => { onSelect(crypto.symbol.toUpperCase()); setDetailCrypto(crypto); }}
+      onClick={() => { onSelect(crypto.symbol.toUpperCase()); onOpenDetails(crypto); }}
       className={`border-b border-border/50 cursor-pointer transition-colors hover:bg-secondary/50 ${
         isSelected ? "bg-primary/10" : ""
       }`}
@@ -531,6 +533,7 @@ const Top100CryptoList = ({ onSelect, selected, prices: propPrices, loading: pro
                   hasAlert={alerts.some(a => a.symbol === crypto.symbol.toUpperCase())}
                   flash={priceFlashes.get(crypto.symbol) || null}
                   onSelect={onSelect}
+                  onOpenDetails={setDetailCrypto}
                   onOpenAlert={handleOpenAlertDialog}
                   formatPrice={formatPrice}
                   currencySymbol={currencySymbol}
