@@ -32,8 +32,14 @@ const SentimentAnalysis = ({ crypto }: SentimentAnalysisProps) => {
     setLoading(true);
     setError(null);
     try {
-      const configuredApiBase = import.meta.env.VITE_API_BASE_URL || (window.location.protocol === "capacitor:" ? "https://zikalyze.com" : window.location.origin);
-      const apiBase = configuredApiBase.endsWith("/") ? configuredApiBase.slice(0, -1) : configuredApiBase;
+      const configuredApiBase = String(import.meta.env.VITE_API_BASE_URL || "").trim();
+      // Web/PWA uses its own origin. Native Capacitor builds must be given the
+      // deployed API origin at build time; never silently call the marketing
+      // website and parse its SPA HTML as if it were an API response.
+      if (window.location.protocol === "capacitor:" && !configuredApiBase) {
+        throw new Error("RSS API host is not configured in this Android build. Set VITE_API_BASE_URL to the deployed Vercel API origin and rebuild the APK.");
+      }
+      const apiBase = (configuredApiBase || window.location.origin).replace(/\/$/, "");
       const response = await fetch(`${apiBase}/api/social-rss?symbol=${encodeURIComponent(crypto.toUpperCase())}`, {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(15000)
