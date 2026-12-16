@@ -208,7 +208,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   });
 
   // Top-down multi-timeframe analysis — now with REAL chart data AND multi-TF
-  const topDownAnalysis = performTopDownAnalysis(price, candleHigh, candleLow, change, chartTrendData, multiTimeframeData);
+  const topDownAnalysis = performTopDownAnalysis(price, candleHigh, candleLow, change, hasFreshOHLC ? chartTrendData : undefined, hasFreshOHLC ? multiTimeframeData : undefined);
   
   // Log chart data usage for debugging
   if (chartTrendData?.isLive) {
@@ -293,6 +293,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   
   // Clamp final confidence — lower ceiling for epistemic humility
   confidence = hasFreshOHLC ? Math.max(35, Math.min(78, confidence)) : 0;
+  if (!hasFreshOHLC) bias = 'NEUTRAL';
 
   // Market structure
   const structure = analyzeMarketStructure(price, high24h, low24h, change, chartTrendData?.candles || []);
@@ -300,8 +301,8 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   // Generate TIGHT precision entry zones
   const precisionEntry = generatePrecisionEntry(
     price,
-    high24h,
-    low24h,
+    candleHigh,
+    candleLow,
     change,
     bias,
     volumeSpike.isSpike ? 'HIGH' : 'MODERATE',
