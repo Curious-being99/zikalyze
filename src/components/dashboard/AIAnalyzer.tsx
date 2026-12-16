@@ -112,8 +112,8 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
   // ALWAYS prioritize WebSocket live data over prop fallbacks
   const currentPrice = liveData.priceIsLive ? liveData.price : price;
   const currentChange = liveData.priceIsLive ? liveData.change24h : change;
-  const currentHigh = liveData.priceIsLive && liveData.high24h > 0 ? liveData.high24h : (high24h || price * 1.02);
-  const currentLow = liveData.priceIsLive && liveData.low24h > 0 ? liveData.low24h : (low24h || price * 0.98);
+  const currentHigh = liveData.priceIsLive && liveData.high24h > 0 ? liveData.high24h : (high24h || 0);
+  const currentLow = liveData.priceIsLive && liveData.low24h > 0 ? liveData.low24h : (low24h || 0);
   const currentVolume = liveData.priceIsLive && liveData.volume > 0 ? liveData.volume : (volume || 0);
   
   // Track data freshness and build real-time source string
@@ -125,7 +125,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     const sources: string[] = [];
     if (liveData.priceIsLive) sources.push('WebSocket');
     if (onChainMetrics && streamStatus === 'connected') sources.push('On-Chain');
-    if (realTimeFearGreed.isLive) sources.push('Fear&Greed');
+    if (realTimeFearGreed?.isLive) sources.push('Fear&Greed');
     if (chartAPI.isLive) sources.push('ChartAPI');
     return sources.length > 0 ? sources.join(' + ') : 'Fallback';
   };
@@ -439,7 +439,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
         language: currentLanguage,
         isLiveData: true,
         dataSource: liveData.dataSourcesSummary,
-        sentimentData: realTimeFearGreed.isLive ? {
+        sentimentData: realTimeFearGreed?.isLive ? {
           fearGreed: { value: realTimeFearGreed.value, label: realTimeFearGreed.label, isLive: true }
         } : undefined,
         chartTrendData: adaptedChartData,
