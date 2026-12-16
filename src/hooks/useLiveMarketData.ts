@@ -234,12 +234,12 @@ export function useLiveMarketData(
     high24h: currentHigh,
     low24h: currentLow,
     volume: currentVolume,
-    priceIsLive: hasValidPrice || livePrice.isLive,
+    priceIsLive: livePrice.isLive && hasValidPrice,
     onChain: onChainData,
     sentiment: sentimentData,
     isFullyLive,
     lastUpdated: livePrice.lastUpdate,
-    dataSourcesSummary: dataSources.length > 0 ? dataSources.join('+') : 'live',
+    dataSourcesSummary: dataSources.length > 0 ? dataSources.join('+') : 'unverified',
   };
 
   return liveMarketData;
