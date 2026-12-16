@@ -1164,12 +1164,38 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
               ))}
             </div>
           ) : (
-            <div className="whitespace-pre-line text-sm text-foreground leading-relaxed font-mono">
-              {displayedText}
-              {(isAnalyzing || charIndexRef.current < fullAnalysis.length) && (
-                <span className="animate-pulse text-primary">▌</span>
-              )}
-            </div>
+            {analysisResult && hasAnalyzed && !selectedHistory ? (
+              <div className="space-y-3 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-semibold">{crypto.toUpperCase()} decision</span>
+                  <span className={cn("rounded-full px-2.5 py-1 text-xs font-semibold", analysisResult.bias === "LONG" ? "bg-success/15 text-success" : analysisResult.bias === "SHORT" ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground")}>{analysisResult.bias === "NEUTRAL" ? "NO TRADE" : analysisResult.bias}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg bg-secondary/60 p-3"><div className="text-xs text-muted-foreground">Confidence</div><div className="mt-1 font-semibold">{Number.isFinite(analysisResult.confidence) ? `${analysisResult.confidence.toFixed(0)}%` : "Unavailable"}</div></div>
+                  <div className="rounded-lg bg-secondary/60 p-3"><div className="text-xs text-muted-foreground">Entry zone</div><div className="mt-1 font-semibold">{analysisResult.precisionEntry?.zone || "Unavailable"}</div></div>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span>Price: {currentPrice > 0 ? `${currentPrice.toLocaleString()}` : "Unavailable"}</span>
+                  <span>24h: {Number.isFinite(currentChange) ? `${currentChange >= 0 ? "+" : ""}${currentChange.toFixed(2)}%` : "Unavailable"}</span>
+                  <span>Data: {analysisResult.realTimeStatus?.dataFreshness?.replace("_", " ") || (isRealTimeData ? "LIVE" : "NOT VERIFIED")}</span>
+                </div>
+                {analysisResult.tradeQuality && (
+                  <div className="rounded-lg border border-border/60 p-3">
+                    <div className="flex items-center justify-between"><span className="font-medium">Trade quality</span><span className="font-semibold">{analysisResult.tradeQuality.qualityScore}/100</span></div>
+                    <p className="mt-1 text-xs text-muted-foreground">{analysisResult.tradeQuality.recommendation.replace(/_/g, " ")} · {analysisResult.tradeQuality.confirmationCount}/5 confirmations</p>
+                    {analysisResult.tradeQuality.badTradeReasons?.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{analysisResult.tradeQuality.badTradeReasons.slice(0, 2).join(" · ")}</p>}
+                  </div>
+                )}
+                {analysisResult.insights?.length > 0 && <div><div className="mb-1 font-medium">Key insight</div><ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">{analysisResult.insights.slice(0, 3).map((insight, index) => <li key={index}>{insight}</li>)}</ul></div>}
+                {analysisResult.scenarios?.length > 0 && <div className="rounded-lg bg-secondary/40 p-3"><div className="mb-1 font-medium">What changes the view</div><p className="text-xs text-muted-foreground">{analysisResult.scenarios.slice(0, 2).map((scenario) => scenario.description).filter(Boolean).join(" · ") || "No verified scenario levels available."}</p></div>}
+                {analysisResult.realTimeStatus?.dataFreshness === "STALE" && <p className="text-xs text-warning">Market data is stale. Do not act on this analysis until refreshed.</p>}
+              </div>
+            ) : (
+              <div className="whitespace-pre-line text-sm text-foreground leading-relaxed font-mono">
+                {displayedText}
+                {(isAnalyzing || charIndexRef.current < fullAnalysis.length) && <span className="animate-pulse text-primary">▌</span>}
+              </div>
+            )}
           )}
         </div>
         
