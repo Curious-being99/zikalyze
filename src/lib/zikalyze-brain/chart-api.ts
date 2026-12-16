@@ -5,7 +5,6 @@
 // Supports multiple exchanges: Binance, Bybit, OKX, CryptoCompare
 // ═══════════════════════════════════════════════════════════════════════════════
 
-import { supabase } from '@/integrations/supabase/client';
 import { ChartTrendInput, TimeframeAnalysisInput, MultiTimeframeInput } from './types';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -313,21 +312,17 @@ export async function fetchCandles(
   limit: number = 100
 ): Promise<ChartAPIResponse | null> {
   try {
-    const { data, error } = await supabase.functions.invoke('crypto-candles', {
-      body: { symbol: symbol.toUpperCase(), interval, limit }
-    });
-    
-    if (error) {
-      console.error(`[ChartAPI] Edge function error for ${symbol}:`, error);
-      return null;
-    }
-    
-    if (data?.candles && Array.isArray(data.candles) && data.candles.length > 0) {
-      console.log(`[ChartAPI] ${symbol} ${interval} loaded from ${data.source}: ${data.candles.length} candles`);
-      return data as ChartAPIResponse;
-    }
-    
-    return null;
+    const candles = await fetchFromCryptoCompare(symbol, interval, limit);
+    if (!candles || candles.length === 0) return null;
+    return {
+      symbol: symbol.toUpperCase(),
+      interval,
+      source: "CryptoCompare",
+      count: candles.length,
+      candles,
+      timestamp: Date.now()
+    };
+
   } catch (e) {
     console.error(`[ChartAPI] Failed to fetch ${symbol}:`, e);
     return null;
