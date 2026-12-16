@@ -5,7 +5,6 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
 import { safeFetch } from '@/lib/fetchWithRetry';
 
 export type Timeframe = '15m' | '1h' | '4h' | '1d';
@@ -286,36 +285,6 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
   const mountedRef = useRef(true);
   const refreshIntervalRef = useRef<number | null>(null);
   
-  // Fetch from Edge Function (PRIMARY - bypasses CORS, uses Binance/Bybit/OKX)
-  const fetchFromEdgeFunction = useCallback(async (
-    symbol: string,
-    timeframe: Timeframe
-  ): Promise<CandleData[] | null> => {
-    try {
-      const config = TIMEFRAME_CONFIG[timeframe];
-      const interval = BINANCE_INTERVALS[timeframe];
-      
-      const { data, error } = await supabase.functions.invoke('crypto-candles', {
-        body: { symbol, interval, limit: config.candleCount }
-      });
-      
-      if (error) {
-        console.log(`[MTF] Edge function error for ${symbol}:`, error);
-        return null;
-      }
-      
-      if (data?.candles && Array.isArray(data.candles) && data.candles.length >= 5) {
-        console.log(`[MTF] ${timeframe} loaded from ${data.source}: ${data.candles.length} candles`);
-        return data.candles;
-      }
-      
-      return null;
-    } catch (e) {
-      console.log(`[MTF] Edge function failed for ${symbol}:`, e);
-      return null;
-    }
-  }, []);
-
   // Fetch from CryptoCompare API (RELIABLE - proper OHLCV data)
   const fetchFromCryptoCompare = useCallback(async (
     symbol: string,
@@ -385,15 +354,10 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
     try {
       let candles: CandleData[] | null = null;
       
-      // 1. Try Edge Function first (bypasses CORS, uses Binance/Bybit/OKX)
-      candles = await fetchFromEdgeFunction(symbol, timeframe);
-      
-      // 2. Fallback to CryptoCompare (reliable OHLCV data)
-      if (!candles || candles.length < 5) {
-        candles = await fetchFromCryptoCompare(symbol, timeframe);
-        if (candles && candles.length >= 5) {
-          console.log(`[MTF] ${timeframe} loaded from CryptoCompare fallback: ${candles.length} candles`);
-        }
+      // Fetch actual OHLCV directly from CryptoCompare; no Supabase dependency.
+      candles = await fetchFromCryptoCompare(symbol, timeframe);
+      if (candles && candles.length >= 5) {
+        console.log(`[MTF] ${timeframe} loaded from CryptoCompare: ${candles.length} candles`);
       }
       
       // 3. No data available
@@ -429,7 +393,7 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
       console.log(`[MTF] ${timeframe} fetch error for ${symbol}:`, e);
       return null;
     }
-  }, [fetchFromEdgeFunction, fetchFromCryptoCompare]);
+  }, [fetchFromCryptoCompare]);
 
   const calculateConfluence = (analyses: Record<Timeframe, TimeframeAnalysis | null>) => {
     const valid = Object.values(analyses).filter(a => a !== null) as TimeframeAnalysis[];
