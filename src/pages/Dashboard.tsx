@@ -176,31 +176,6 @@ const Dashboard = () => {
             ))}
           </div>
 
-          {/* AI Analyzer — original position directly beneath the timeframe selector */}
-          <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.2s' } : undefined}>
-            <ErrorBoundary componentName="AI Analyzer" showRetry>
-              <Suspense fallback={(
-                <div className="rounded-2xl border border-border bg-card p-5 space-y-3" aria-live="polite">
-                  <div className="flex items-center gap-2 text-sm font-semibold"><span className="h-2 w-2 rounded-full bg-primary animate-pulse" /> Zikalyze AI</div>
-                  <div className="h-10 w-full rounded-lg bg-secondary animate-pulse" />
-                  <div className="h-24 w-full rounded-lg bg-secondary/70 animate-pulse" />
-                  <Button disabled className="w-full h-11">Loading AI Analyzer…</Button>
-                </div>
-              )}>
-                <AIAnalyzer
-                  crypto={selectedCrypto}
-                  price={selected.price}
-                  change={selected.change}
-                  high24h={liveData?.high_24h}
-                  low24h={liveData?.low_24h}
-                  volume={liveData?.total_volume}
-                  marketCap={liveData?.market_cap}
-                  isLive={isLive}
-                />
-              </Suspense>
-            </ErrorBoundary>
-          </div>
-
           {/* Live On-Chain Data */}
           <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.25s' } : undefined}>
             <ErrorBoundary componentName="On-Chain Metrics" fallback={<MinimalErrorFallback />}>
@@ -217,8 +192,22 @@ const Dashboard = () => {
             </ErrorBoundary>
           </div>
 
-          {/* Community sentiment remains separate from the analyzer controls */}
-          <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.35s' } : undefined}>
+          {/* AI Analyzer & Sentiment Analysis Grid — restored to main layout position */}
+          <div className={`grid gap-4 md:gap-6 lg:grid-cols-2${isRevealing ? ' card-reveal' : ''}`} style={isRevealing ? { animationDelay: '0.35s' } : undefined}>
+            <ErrorBoundary componentName="AI Analyzer" fallback={<ChartErrorFallback />}>
+              <Suspense fallback={<ChartSkeleton />}>
+                <AIAnalyzer
+                  crypto={selectedCrypto}
+                  price={selected.price}
+                  change={selected.change}
+                  high24h={liveData?.high_24h}
+                  low24h={liveData?.low_24h}
+                  volume={liveData?.total_volume}
+                  marketCap={liveData?.market_cap}
+                  isLive={isLive}
+                />
+              </Suspense>
+            </ErrorBoundary>
             <ErrorBoundary componentName="Sentiment Analysis" fallback={<ChartErrorFallback />}>
               <Suspense fallback={<ChartSkeleton />}>
                 <SentimentAnalysis
