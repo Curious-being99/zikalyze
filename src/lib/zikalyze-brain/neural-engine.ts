@@ -298,14 +298,23 @@ export class ZikalyzeNeuralNetwork {
     
     // Normalize each feature
     return padded.slice(0, 20).map((f, i) => {
-      // Price features (0-3): divide by max expected value
-      if (i < 4) return Math.tanh(f / 100000);
+      // Price features (0-3): express historical prices relative to current price.
+      if (i < 4) {
+        const current = padded[0];
+        return current > 0 && f > 0 ? Math.tanh((f / current - 1) * 10) : 0;
+      }
       // Percentage features (4-7): divide by 100
       if (i < 8) return Math.tanh(f / 100);
-      // Score features (8-15): already 0-100, normalize
-      if (i < 16) return f / 100;
-      // Other features
-      return Math.tanh(f);
+      // RSI and volume ratio/markers are bounded; log volumes are compressed.
+      if (i === 8) return Math.max(0, Math.min(1, f / 100));
+      if (i >= 9 && i <= 11) return Math.tanh(f / 5);
+      if (i === 12) return Math.max(0, Math.min(3, f)) / 3;
+      if (i === 13) return Math.max(0, Math.min(1.5, f)) / 1.5;
+      if (i === 14 || i === 15) return Math.tanh(f / 20);
+      if (i === 16) return Math.max(0, Math.min(100, f)) / 100;
+      // High/low/ATR features (17-19) are normalized against current price.
+      const current = padded[0];
+      return current > 0 && f > 0 ? Math.tanh((f / current - 1) * 10) : 0;
     });
   }
 
@@ -448,11 +457,9 @@ export class ZikalyzeNeuralNetwork {
     const actualDirection = returnPercent > PROFIT_THRESHOLD ? 'LONG' : returnPercent < LOSS_THRESHOLD ? 'SHORT' : 'NEUTRAL';
     record.outcome = record.prediction === actualDirection ? 'CORRECT' : 'INCORRECT';
 
-    // LEARN FROM OUTCOME - This is the key improvement!
-    if (record.outcome === 'INCORRECT') {
-      // Train on the correct direction
-      this.train(record.features, actualDirection);
-    }
+    // Train on every resolved, price-derived outcome, both correct and incorrect.
+    // User opinion/feedback is not passed into this market-label training path.
+    this.train(record.features, actualDirection);
 
     this.saveHistory();
     return record.outcome === 'CORRECT';
