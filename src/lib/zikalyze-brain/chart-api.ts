@@ -314,27 +314,61 @@ export async function fetchCandles(
   const pair = `${symbol.replace(/[^A-Z0-9]/gi, '').toUpperCase()}USDT`;
   const supported: ChartInterval[] = ['1m','5m','15m','30m','1h','2h','4h','6h','12h','1d','1w'];
   if (!supported.includes(interval) || !/^[A-Z0-9]{2,20}USDT$/.test(pair)) return null;
+  const validateCandles = (candles: CandleData[]): CandleData[] => candles.filter(k =>
+    Number.isFinite(k.timestamp) && Number.isFinite(k.open) && Number.isFinite(k.high) &&
+    Number.isFinite(k.low) && Number.isFinite(k.close) && Number.isFinite(k.volume) &&
+    k.timestamp > 0 && k.open > 0 && k.close > 0 &&
+    k.high >= Math.max(k.open, k.close) && k.low <= Math.min(k.open, k.close) && k.volume >= 0
+  );
+
+  // First choice: direct exchange OHLCV. Unsupported pairs must not terminate
+  // the lookup; use the cross-exchange aggregator below for broader coverage.
   try {
     const response = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${interval}&limit=${Math.min(1000, Math.max(50, limit))}`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
-    if (!response.ok) return null;
-    const rows = await response.json();
-    if (!Array.isArray(rows)) return null;
-    const candles: CandleData[] = rows.map((row: unknown[]) => ({
-      timestamp: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
-      low: Number(row[3]), close: Number(row[4]), volume: Number(row[5])
-    }));
-    const valid = candles.filter(k =>
-      Number.isFinite(k.timestamp) && Number.isFinite(k.open) && Number.isFinite(k.high) &&
-      Number.isFinite(k.low) && Number.isFinite(k.close) && Number.isFinite(k.volume) &&
-      k.open > 0 && k.close > 0 && k.high >= Math.max(k.open,k.close) &&
-      k.low <= Math.min(k.open,k.close) && k.volume >= 0
-    );
-    if (valid.length < 50) return null;
-    return { symbol: pair, interval, source: 'Binance Spot REST', count: valid.length, candles: valid, timestamp: Date.now() };
+    if (response.ok) {
+      const rows = await response.json();
+      if (Array.isArray(rows)) {
+        const valid = validateCandles(rows.map((row: unknown[]) => ({
+          timestamp: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+          low: Number(row[3]), close: Number(row[4]), volume: Number(row[5])
+        })));
+        if (valid.length >= 50) {
+          const age = Date.now() - valid[valid.length - 1].timestamp;
+          const intervalMs: Record<ChartInterval, number> = {
+            '1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,
+            '2h':7200000,'4h':14400000,'6h':21600000,'12h':43200000,'1d':86400000,'1w':604800000
+          };
+          if (age >= -intervalMs[interval] && age <= intervalMs[interval] * 2) {
+            return { symbol: pair, interval, source: 'Binance Spot REST', count: valid.length, candles: valid, timestamp: Date.now() };
+          }
+        }
+      }
+    }
   } catch (error) {
-    console.error(`[ChartAPI] Binance OHLC fetch failed for ${pair}:`, error);
-    return null;
+    console.warn(`[ChartAPI] Binance OHLC unavailable for ${pair}; trying aggregated OHLCV:`, error);
   }
+
+  // Broad-coverage fallback: CryptoCompare aggregates OHLCV across supported
+  // venues/assets. These are real reported candles, not synthetic price bars.
+  try {
+    const aggregated = await fetchFromCryptoCompare(symbol, interval, Math.min(1000, Math.max(50, limit)));
+    if (aggregated) {
+      const valid = validateCandles(aggregated);
+      if (valid.length >= 50) {
+        const age = Date.now() - valid[valid.length - 1].timestamp;
+        const intervalMs: Record<ChartInterval, number> = {
+          '1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,
+          '2h':7200000,'4h':14400000,'6h':21600000,'12h':43200000,'1d':86400000,'1w':604800000
+        };
+        if (age >= -intervalMs[interval] && age <= intervalMs[interval] * 2) {
+          return { symbol: symbol.toUpperCase(), interval, source: 'CryptoCompare Aggregated OHLCV', count: valid.length, candles: valid, timestamp: Date.now() };
+        }
+      }
+    }
+  } catch (error) {
+    console.error(`[ChartAPI] Aggregated OHLCV fallback failed for ${symbol}:`, error);
+  }
+  return null;
 }
 
 /**
@@ -346,7 +380,7 @@ export async function fetchFromCryptoCompare(
   limit: number = 100
 ): Promise<CandleData[] | null> {
   try {
-    const endpoint = interval === '1d' ? 'histoday' : 
+    const endpoint = interval === '1d' || interval === '1w' ? 'histoday' : 
                      ['1h', '2h', '4h', '6h', '12h'].includes(interval) ? 'histohour' : 'histominute';
     
     const aggregate = interval === '15m' ? 15 : 
@@ -355,7 +389,7 @@ export async function fetchFromCryptoCompare(
                       interval === '2h' ? 2 :
                       interval === '4h' ? 4 :
                       interval === '6h' ? 6 :
-                      interval === '12h' ? 12 : 1;
+                      interval === '12h' ? 12 : interval === '1w' ? 7 : 1;
     
     const url = `https://min-api.cryptocompare.com/data/v2/${endpoint}?fsym=${symbol.toUpperCase()}&tsym=USD&limit=${limit}&aggregate=${aggregate}`;
     
