@@ -82,7 +82,7 @@ const BINANCE_INTERVALS: Record<Timeframe, string> = {
 
 // CryptoCompare interval mapping (RELIABLE OHLCV fallback)
 const CRYPTOCOMPARE_ENDPOINTS: Record<Timeframe, { endpoint: string; limit: number }> = {
-  '15m': { endpoint: 'histominute', limit: 48 },  // 48 minutes, will aggregate to 15m
+  '15m': { endpoint: 'histominute', limit: 720 }, // 12 hours of 1m candles -> 48 complete 15m bars
   '1h': { endpoint: 'histohour', limit: 24 },
   '4h': { endpoint: 'histohour', limit: 96 },     // 96 hours, will aggregate to 4h
   '1d': { endpoint: 'histoday', limit: 30 },
