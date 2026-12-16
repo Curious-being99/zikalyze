@@ -134,15 +134,15 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
 
   // Use provided on-chain data (real) or estimate (fallback)
   // Mark source clearly for transparency
-  const hasRealOnChain = !!onChainData && onChainData.source !== 'derived-deterministic' && onChainData.source !== 'derived';
+  const hasRealOnChain = !!onChainData && !['derived-deterministic', 'derived', 'unavailable'].includes(onChainData.source);
   const hasRealChartData = !!chartTrendData && chartTrendData.isLive && chartTrendData.candles.length >= 10;
-  const hasRealMultiTfData = !!multiTimeframeData && (multiTimeframeData['1h'] !== null || multiTimeframeData['4h'] !== null);
+  const hasRealMultiTfData = !!multiTimeframeData && [multiTimeframeData['1h'], multiTimeframeData['4h']].some(frame => frame?.isLive === true);
   
   const onChainMetrics: OnChainMetrics = onChainData || estimateOnChainMetrics(crypto, price, change);
   const etfFlowData: ETFFlowData | null = null; // No verified ETF-flow provider is connected.
   
   // Log data sources for debugging - helps identify when using derived vs real data
-  console.log(`[AI Brain] Data sources — On-chain: ${hasRealOnChain ? onChainData?.source : 'DERIVED'}, Chart: ${hasRealChartData ? 'REAL' : 'DERIVED'}, Multi-TF: ${hasRealMultiTfData ? 'REAL' : 'DERIVED'}, Live price: ${isLiveData}`);
+  console.log(`[AI Brain] Data sources — On-chain: ${hasRealOnChain ? onChainData?.source : 'UNAVAILABLE'}, Chart: ${hasRealChartData ? 'LIVE' : 'UNAVAILABLE'}, Multi-TF: ${hasRealMultiTfData ? 'LIVE' : 'UNAVAILABLE'}, Live price: ${isLiveData}`);
 
   // Get macro catalysts with countdown
   const macroCatalysts = getUpcomingMacroCatalysts();
