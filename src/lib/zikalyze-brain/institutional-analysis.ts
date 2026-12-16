@@ -7,8 +7,8 @@ import { InstitutionalVsRetail, ETFFlowData, OnChainMetrics, IfThenScenario } fr
 export function analyzeInstitutionalVsRetail(data: {
   etfFlow: ETFFlowData | null;
   onChain: OnChainMetrics;
-  socialSentiment: number;
-  fearGreed: number;
+  socialSentiment?: number;
+  fearGreed?: number;
   price: number;
   change: number;
 }): InstitutionalVsRetail {
@@ -37,11 +37,11 @@ export function analyzeInstitutionalVsRetail(data: {
   let retailBullSignals = 0;
   let retailBearSignals = 0;
 
-  if (socialSentiment > 65) retailBullSignals += 2;
-  else if (socialSentiment < 40) retailBearSignals += 2;
+  if (socialSentiment !== undefined && socialSentiment > 65) retailBullSignals += 2;
+  else if (socialSentiment !== undefined && socialSentiment < 40) retailBearSignals += 2;
 
-  if (fearGreed > 60) retailBullSignals += 1;
-  else if (fearGreed < 40) retailBearSignals += 1;
+  if (fearGreed !== undefined && fearGreed > 60) retailBullSignals += 1;
+  else if (fearGreed !== undefined && fearGreed < 40) retailBearSignals += 1;
 
   if (change > 3) retailBullSignals += 1;
   else if (change < -3) retailBearSignals += 1;
