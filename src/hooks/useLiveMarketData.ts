@@ -51,51 +51,6 @@ export interface LiveMarketData {
   dataSourcesSummary: string;
 }
 
-/**
- * Derives on-chain activity indicators from real-time price data.
- * This provides instant updates based on WebSocket price changes - NO POLLING.
- */
-function deriveOnChainFromPrice(change24h: number, volume: number, price: number): LiveOnChainData {
-  const isStrongBullish = change24h > 5;
-  const isStrongBearish = change24h < -5;
-  
-  let exchangeNetFlow: LiveOnChainData['exchangeNetFlow'];
-  let whaleActivity: LiveOnChainData['whaleActivity'];
-  
-  if (isStrongBullish) {
-    exchangeNetFlow = { value: -15000, trend: 'OUTFLOW', magnitude: 'SIGNIFICANT' };
-    whaleActivity = { buying: 70, selling: 25, netFlow: 'NET BUYING', largeTxCount24h: 45 };
-  } else if (isStrongBearish) {
-    exchangeNetFlow = { value: 12000, trend: 'INFLOW', magnitude: 'MODERATE' };
-    whaleActivity = { buying: 30, selling: 60, netFlow: 'NET SELLING', largeTxCount24h: 38 };
-  } else if (change24h > 0) {
-    exchangeNetFlow = { value: -5000, trend: 'OUTFLOW', magnitude: 'MODERATE' };
-    whaleActivity = { buying: 55, selling: 40, netFlow: 'ACCUMULATING', largeTxCount24h: 32 };
-  } else {
-    exchangeNetFlow = { value: 0, trend: 'NEUTRAL', magnitude: 'LOW' };
-    whaleActivity = { buying: 48, selling: 48, netFlow: 'BALANCED', largeTxCount24h: 28 };
-  }
-
-  // Derive other metrics from volume and price action
-  const activeAddressesCurrent = Math.round(volume / price * 0.1);
-  const activeAddressChange24h = change24h * 0.8;
-  
-  return {
-    exchangeNetFlow,
-    whaleActivity,
-    mempoolData: { 
-      unconfirmedTxs: Math.round(Math.abs(change24h) * 1000 + 5000), 
-      avgFeeRate: Math.round(10 + Math.abs(change24h) * 2) 
-    },
-    activeAddresses: { 
-      current: activeAddressesCurrent || 50000, 
-      change24h: activeAddressChange24h, 
-      trend: change24h > 3 ? 'INCREASING' : change24h < -3 ? 'DECREASING' : 'STABLE' 
-    },
-    transactionVolume: { value: volume, change24h },
-    isLive: true,
-  };
-}
 
 export function useLiveMarketData(
   crypto: string,
@@ -120,13 +75,9 @@ export function useLiveMarketData(
   const prevSentimentRef = useRef<{ fearGreed: number; sentiment: string } | null>(null);
 
   // Derive on-chain data instantly from WebSocket price data - NO POLLING
-  const onChainData = useMemo(() => {
-    const currentPrice = livePrice.isLive ? livePrice.price : fallbackPrice;
-    const currentChange = livePrice.isLive ? livePrice.change24h : fallbackChange;
-    const currentVolume = livePrice.isLive && livePrice.volume ? livePrice.volume : fallbackVolume || 0;
-    
-    return deriveOnChainFromPrice(currentChange, currentVolume, currentPrice);
-  }, [livePrice.isLive, livePrice.price, livePrice.change24h, livePrice.volume, fallbackPrice, fallbackChange, fallbackVolume]);
+  // Price movement is not on-chain evidence. Never infer whale flows,
+  // exchange flows, active addresses or mempool activity from price changes.
+  const onChainData: LiveOnChainData | null = null;
 
   // Fetch sentiment data once when symbol changes (not polling)
   const fetchSentimentData = useCallback(async () => {
@@ -200,7 +151,7 @@ export function useLiveMarketData(
 
   // Check whale activity when on-chain data changes significantly
   useEffect(() => {
-    if (!onChainData.isLive) return;
+    if (!onChainData?.isLive) return;
     
     const whaleNetFlowAbs = Math.abs(onChainData.exchangeNetFlow.value);
     if (whaleNetFlowAbs > 10000) {
@@ -221,11 +172,11 @@ export function useLiveMarketData(
   const currentVolume = livePrice.volume > 0 ? livePrice.volume : fallbackVolume || 0;
 
   // Consider live if we have valid WebSocket price data
-  const isFullyLive = hasValidPrice && onChainData.isLive;
+  const isFullyLive = hasValidPrice && Boolean(onChainData?.isLive);
   
   const dataSources: string[] = [];
   if (livePrice.isLive) dataSources.push('price');
-  if (onChainData.isLive) dataSources.push('on-chain');
+  if (onChainData?.isLive) dataSources.push('on-chain');
   if (sentimentData?.isLive) dataSources.push('sentiment');
 
   const liveMarketData: LiveMarketData = {
