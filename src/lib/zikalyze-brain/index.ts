@@ -17,7 +17,7 @@ import { detectVolumeSpike, getVolumeSpikeFlag } from './volume-analysis';
 import { analyzeInstitutionalVsRetail, generateIfThenScenarios } from './institutional-analysis';
 import { estimateOnChainMetrics, estimateETFFlowData } from './on-chain-estimator';
 import { analyzeMarketStructure, generatePrecisionEntry, calculateFinalBias, performTopDownAnalysis, calculateADX, calculateRegimeWeightedConsensus } from './technical-analysis';
-import { hybridConfirmation } from './neural-engine';
+import { hybridConfirmation, neuralEngine } from './neural-engine';
 import { performTriModularAnalysis, formatTriModularOutput, generateSimplifiedSummary } from './tri-modular-analysis';
 
 // Re-export chart API for direct access to chart data
@@ -542,9 +542,13 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
     chartTrendData?.candles?.length ? (high24h - low24h) * 0.1 : 0 // 20: range proxy, not ATR
   ];
 
-  // Get hybrid confirmation using both algorithm and neural network
+  // Resolve due per-asset forward samples with the newly observed live price.
+  // New samples are recorded once per 4h horizon and labelled only later.
+  neuralEngine.neuralNetwork.validatePendingPredictions(crypto, price);
   const algorithmResult = { bias, confidence };
-  const hybridResult = hybridConfirmation.getConfirmation(algorithmResult, featureVector);
+  const hybridResult = hybridConfirmation.getConfirmation(
+    algorithmResult, featureVector, undefined, crypto, true
+  );
   
   // ═══════════════════════════════════════════════════════════════════════════
   // 📊 REGIME-WEIGHTED CONSENSUS — ADX-Based Algorithm vs Neural Network Weighting
