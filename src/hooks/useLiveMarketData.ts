@@ -7,7 +7,6 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSharedLivePrice } from "./useSharedLivePrice";
-import { supabase } from "@/integrations/supabase/client";
 import { useSmartNotifications } from "./useSmartNotifications";
 
 export interface LiveOnChainData {
@@ -79,55 +78,12 @@ export function useLiveMarketData(
   // exchange flows, active addresses or mempool activity from price changes.
   const onChainData: LiveOnChainData | null = null;
 
-  // Fetch sentiment data once when symbol changes (not polling)
+  // No backend sentiment endpoint is configured. Do not fabricate social,
+  // news or macro sentiment from price changes; keep it unavailable.
   const fetchSentimentData = useCallback(async () => {
-    if (sentimentFetchedRef.current) return;
-    sentimentFetchedRef.current = true;
-    
-    try {
-      const currentPrice = livePrice.isLive ? livePrice.price : fallbackPrice;
-      const currentChange = livePrice.isLive ? livePrice.change24h : fallbackChange;
-      
-      const { data: response, error } = await supabase.functions.invoke('crypto-sentiment', {
-        body: { crypto, price: currentPrice, change: currentChange }
-      });
-
-      if (error || !response || !isMountedRef.current) return;
-
-      const sentiment: LiveSentimentData = {
-        fearGreedValue: response.fearGreed?.value || 50,
-        fearGreedLabel: response.fearGreed?.label || 'Neutral',
-        overallSentiment: response.summary?.overallSentiment || 'Neutral',
-        sentimentScore: response.summary?.sentimentScore || 50,
-        socialMentions: response.summary?.totalMentions || 0,
-        trendingTopics: response.social?.trendingTopics || [],
-        macroEvents: (response.macroEvents || []).slice(0, 3).map((e: { event: string; impact: string; countdown: string }) => ({
-          event: e.event,
-          impact: e.impact,
-          countdown: e.countdown
-        })),
-        isLive: response.meta?.isLive || false,
-      };
-
-      setSentimentData(sentiment);
-      
-      // Check for sentiment shifts
-      const prevSentiment = prevSentimentRef.current;
-      if (sentiment.isLive && sentiment.fearGreedValue && prevSentiment) {
-        const shift = Math.abs(sentiment.fearGreedValue - prevSentiment.fearGreed);
-        if (shift >= 10) {
-          await checkSentimentShift(crypto.toUpperCase(), sentiment.fearGreedValue, sentiment.overallSentiment);
-        }
-      }
-      
-      prevSentimentRef.current = {
-        fearGreed: sentiment.fearGreedValue,
-        sentiment: sentiment.overallSentiment
-      };
-    } catch (e) {
-      console.warn('[LiveMarketData] Sentiment fetch error:', e);
-    }
-  }, [crypto, livePrice.isLive, livePrice.price, livePrice.change24h, fallbackPrice, fallbackChange, checkSentimentShift]);
+    if (!isMountedRef.current) return;
+    setSentimentData(null);
+  }, []);
 
   // Reset and fetch when crypto changes
   useEffect(() => {
