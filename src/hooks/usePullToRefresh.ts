@@ -23,10 +23,23 @@ interface UsePullToRefreshReturn {
 // Android WebView may report small scroll offsets even at the top
 const SCROLL_TOP_TOLERANCE = 5;
 
-// Helper function to check if at the top of the scroll container
-const checkIfAtTop = (): boolean => {
-  const scrollTop = window.scrollY || document.documentElement.scrollTop;
-  return scrollTop <= SCROLL_TOP_TOLERANCE;
+// Check the actual pull-to-refresh container and any nested scroll region
+// between the touch target and the container. This prevents a vertical coin
+// list from triggering refresh while the user is still scrolling inside it.
+const checkIfAtTop = (container: HTMLElement, target?: EventTarget | null): boolean => {
+  let node = target instanceof Element ? target : null;
+  while (node && node !== container) {
+    if (node instanceof HTMLElement) {
+      const style = window.getComputedStyle(node);
+      const canScrollY = /(auto|scroll|overlay)/.test(style.overflowY);
+      if (canScrollY && node.scrollHeight > node.clientHeight + SCROLL_TOP_TOLERANCE &&
+          node.scrollTop > SCROLL_TOP_TOLERANCE) {
+        return false;
+      }
+    }
+    node = node.parentElement;
+  }
+  return container.scrollTop <= SCROLL_TOP_TOLERANCE;
 };
 
 // Minimum distance to pull before activating pull-to-refresh
@@ -103,7 +116,7 @@ export function usePullToRefresh({
       // We'll only set isPulling to true once we confirm user is pulling down from top
       startYRef.current = e.touches[0].clientY;
       currentYRef.current = startYRef.current;
-      isAtTopRef.current = checkIfAtTop();
+      isAtTopRef.current = checkIfAtTop(container, e.target);
       // Don't set isPulling here - let touchmove decide based on direction
       isPullingRef.current = false;
     };
@@ -130,7 +143,7 @@ export function usePullToRefresh({
       // 2. User is pulling DOWN (positive rawDistance)
       // 3. We're still at the top (or very close)
       // 4. Raw distance exceeds activation threshold (prevents blocking normal scroll)
-      const currentlyAtTop = checkIfAtTop();
+      const currentlyAtTop = checkIfAtTop(container, e.target);
       
       if (!isAtTopRef.current || !currentlyAtTop) {
         // Not at top - cancel any pull state and let normal scroll happen
