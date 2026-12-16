@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { TrendingUp, Key, User, Lock, Eye, EyeOff, Sparkles, Copy, Check, AlertCircle, Shield } from "lucide-react";
+import { TrendingUp, Key, User, Eye, EyeOff, Sparkles, Copy, Check, AlertCircle, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -54,9 +54,6 @@ const SignUpForm = () => {
   const { signUp, isProcessing } = useAuth();
   const isNativeApp = useIsNativeApp();
   const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [generatedKey, setGeneratedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [honeypot, setHoneypot] = useState(""); // Honeypot field for bot detection
@@ -96,12 +93,7 @@ const SignUpForm = () => {
     
     if (!validateSubmission()) return;
     
-    if (password !== confirmPassword) {
-      toast.error("Passwords do not match");
-      return;
-    }
-
-    const { error, privateKey, address } = await signUp(username, password);
+    const { error, privateKey, address } = await signUp(username);
     
     if (error) {
       toast.error(error.message);
@@ -145,7 +137,7 @@ const SignUpForm = () => {
             </p>
           </div>
           <p className="text-xs text-muted-foreground">
-            This is your only way to access your account. If you lose it, use your username and password to recover.
+            This is your only way to access this wallet. If you lose this private key, the wallet cannot be recovered.
           </p>
         </div>
 
@@ -169,7 +161,7 @@ const SignUpForm = () => {
         <div className="p-3 rounded-lg bg-muted/50 text-sm">
           <p className="font-medium mb-1">Recovery tip:</p>
           <p className="text-muted-foreground text-xs">
-            You can recover your wallet using the same username and password. Use strong, unique credentials for better security.
+            Keep a secure offline backup. Zikalyze does not store this key and cannot reset or recreate it.
           </p>
         </div>
 
@@ -201,48 +193,7 @@ const SignUpForm = () => {
             required
           />
         </div>
-        <p className="text-xs text-muted-foreground">Used for wallet recovery. Min 4 characters.</p>
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="signup-password">Password</Label>
-        <div className="relative">
-          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            id="signup-password"
-            type={showPassword ? "text" : "password"}
-            placeholder="Create password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="pl-10 pr-10"
-            minLength={8}
-            required
-          />
-          <button
-            type="button"
-            onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-          >
-            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </button>
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label htmlFor="signup-confirm">Confirm Password</Label>
-        <div className="relative">
-          <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input
-            id="signup-confirm"
-            type={showPassword ? "text" : "password"}
-            placeholder="Confirm password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            className="pl-10"
-            minLength={8}
-            required
-          />
-        </div>
+        <p className="text-xs text-muted-foreground">Wallet label. Your Kaspa private key—not this username—controls wallet access.</p>
       </div>
 
       {/* Honeypot field - hidden from users but visible to bots */}
@@ -284,10 +235,8 @@ const SignInForm = () => {
   const isNativeApp = useIsNativeApp();
   const [mode, setMode] = useState<"key" | "recover">("key");
   const [privateKey, setPrivateKey] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
   const [showKey, setShowKey] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
+  const [privateKey, setPrivateKey] = useState("");
   const [honeypot, setHoneypot] = useState(""); // Honeypot field for bot detection
 
   // Bot protection
@@ -345,7 +294,7 @@ const SignInForm = () => {
     
     if (!validateSubmission()) return;
     
-    const { error } = await recoverWallet(username, password);
+    const { error } = await signInWithKey(privateKey);
     if (error) {
       toast.error(error.message);
     } else {
@@ -390,7 +339,7 @@ const SignInForm = () => {
               <Input
                 id="private-key"
                 type={showKey ? "text" : "password"}
-                placeholder="0x..."
+                placeholder="64-character Kaspa private key"
                 value={privateKey}
                 onChange={(e) => setPrivateKey(e.target.value)}
                 className="pl-10 pr-10 font-mono text-xs"
@@ -405,7 +354,7 @@ const SignInForm = () => {
               </button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Enter the private key you received when signing up.
+              Enter your 64-character Kaspa private key (hexadecimal, without 0x).
             </p>
           </div>
 
@@ -439,75 +388,23 @@ const SignInForm = () => {
         </form>
       ) : (
         <form onSubmit={handleRecover} className="space-y-3">
-          <div className="space-y-2">
-            <Label htmlFor="recover-username">Username</Label>
-            <div className="relative">
-              <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                id="recover-username"
-                type="text"
-                placeholder="Enter your username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="pl-10"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="recover-password">Password</Label>
-            <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                id="recover-password"
-                type={showPassword ? "text" : "password"}
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="pl-10 pr-10"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-
-          <p className="text-xs text-muted-foreground">
-            Use the same username and password you used during sign up to recover your wallet.
+          <p className="text-sm text-muted-foreground">
+            Recover access by importing the original Kaspa private key. A username, password, or recovery phrase cannot recreate a raw private key.
           </p>
-
-          {/* Honeypot field - hidden from users but visible to bots */}
+          <div className="space-y-2">
+            <Label htmlFor="recover-private-key">Kaspa Private Key</Label>
+            <Input id="recover-private-key" type={showKey ? "text" : "password"}
+              placeholder="64-character hexadecimal key" value={privateKey}
+              onChange={(e) => setPrivateKey(e.target.value)} className="font-mono text-xs" required />
+          </div>
           <div {...honeypotProps}>
             <Label htmlFor="recover-website">Website</Label>
-            <Input
-              id="recover-website"
-              type="text"
-              name="website"
-              value={honeypot}
-              onChange={(e) => setHoneypot(e.target.value)}
-              autoComplete="off"
-              tabIndex={-1}
-            />
+            <Input id="recover-website" type="text" name="website" value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)} autoComplete="off" tabIndex={-1} />
           </div>
-
-          {/* Rate limit warning */}
-          {isBlocked && (
-            <div className="flex items-center gap-2 p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-sm">
-              <Shield className="h-4 w-4 text-destructive flex-shrink-0" />
-              <p className="text-destructive">
-                Too many attempts. Please wait {formatRetryTime(retryAfterSeconds)} before trying again.
-              </p>
-            </div>
-          )}
-
+          {isBlocked && <p className="text-sm text-destructive">Too many attempts. Please wait {formatRetryTime(retryAfterSeconds)}.</p>}
           <Button type="submit" className="w-full" disabled={isProcessing || isBlocked}>
-            {isBlocked ? "Access Temporarily Blocked" : isProcessing ? "Recovering..." : "Recover Wallet"}
+            {isBlocked ? "Access Temporarily Blocked" : isProcessing ? "Importing..." : "Import Kaspa Wallet"}
           </Button>
         </form>
       )}
