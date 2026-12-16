@@ -134,7 +134,10 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
 
   // Use only externally supplied on-chain evidence; unavailable metrics remain unavailable.
   const hasRealOnChain = !!onChainData && !['derived-deterministic', 'derived', 'unavailable'].includes(onChainData.source);
-  const hasRealChartData = !!chartTrendData && chartTrendData.isLive && chartTrendData.candles.length >= 10;
+  const latestCandle = chartTrendData?.candles[chartTrendData.candles.length - 1];
+  const hasFreshOHLC = !!chartTrendData?.isLive && chartTrendData.candles.length >= 50 &&
+    !!latestCandle && Date.now() - latestCandle.timestamp <= 2 * 60 * 60 * 1000;
+  const hasRealChartData = hasFreshOHLC;
   const hasRealMultiTfData = !!multiTimeframeData && [multiTimeframeData['15m'], multiTimeframeData['1h'], multiTimeframeData['4h'], multiTimeframeData['1d']].every(frame => frame?.isLive === true);
   
   const onChainMetrics: OnChainMetrics = onChainData || estimateOnChainMetrics(crypto, price, change);
@@ -184,13 +187,15 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const volumeSpikeFlag = getVolumeSpikeFlag(volumeSpike);
 
   // Calculate price position in range
-  const range = high24h - low24h;
-  const pricePosition = range > 0 ? ((price - low24h) / range) * 100 : 50;
+  const candleHigh = hasFreshOHLC ? Math.max(...chartTrendData!.candles.slice(-50).map(c => c.high)) : 0;
+  const candleLow = hasFreshOHLC ? Math.min(...chartTrendData!.candles.slice(-50).map(c => c.low)) : 0;
+  const range = hasFreshOHLC ? candleHigh - candleLow : 0;
+  const pricePosition = range > 0 ? ((price - candleLow) / range) * 100 : 50;
 
   // Get sentiment values
-  const fearGreed = sentimentData?.fearGreed?.value ?? 50;
-  const socialSentiment = sentimentData?.social?.overall?.score ?? 50;
-  const fearGreedVisual = getFearGreedVisual(fearGreed);
+  const fearGreed = sentimentData?.fearGreed?.value;
+  const socialSentiment = sentimentData?.social?.overall?.score;
+  const fearGreedVisual = fearGreed === undefined ? null : getFearGreedVisual(fearGreed);
 
   // Institutional vs Retail analysis
   const institutionalVsRetail = analyzeInstitutionalVsRetail({
@@ -203,7 +208,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   });
 
   // Top-down multi-timeframe analysis — now with REAL chart data AND multi-TF
-  const topDownAnalysis = performTopDownAnalysis(price, high24h, low24h, change, chartTrendData, multiTimeframeData);
+  const topDownAnalysis = hasFreshOHLC ? performTopDownAnalysis(price, candleHigh, candleLow, change, chartTrendData, multiTimeframeData) : null;
   
   // Log chart data usage for debugging
   if (chartTrendData?.isLive) {
@@ -256,7 +261,10 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   let confidence: number;
   
   // Map technical direction to bias
-  if (topDownAnalysis.tradeableDirection === 'LONG') {
+  if (!hasFreshOHLC || !topDownAnalysis) {
+    bias = 'NEUTRAL';
+    confidence = 0;
+  } else if (topDownAnalysis.tradeableDirection === 'LONG') {
     bias = 'LONG';
   } else if (topDownAnalysis.tradeableDirection === 'SHORT') {
     bias = 'SHORT';
@@ -265,7 +273,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   }
   
   // Calculate confidence based on confluence + fundamental alignment
-  const confluenceBase = topDownAnalysis.confluenceScore;
+  const confluenceBase = topDownAnalysis?.confluenceScore ?? 0;
   const fundamentalAlignment = (rawBias === 'LONG' && bias === 'LONG') || (rawBias === 'SHORT' && bias === 'SHORT');
   const fundamentalConflict = (rawBias === 'LONG' && bias === 'SHORT') || (rawBias === 'SHORT' && bias === 'LONG');
   
@@ -284,7 +292,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   }
   
   // Clamp final confidence — lower ceiling for epistemic humility
-  confidence = Math.max(35, Math.min(78, confidence));
+  confidence = hasFreshOHLC ? Math.max(35, Math.min(78, confidence)) : 0;
 
   // Market structure
   const structure = analyzeMarketStructure(price, high24h, low24h, change, chartTrendData?.candles || []);
@@ -297,7 +305,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
     change,
     bias,
     volumeSpike.isSpike ? 'HIGH' : 'MODERATE',
-    chartTrendData?.candles || []
+    hasFreshOHLC ? chartTrendData!.candles : []
   );
   
   // Create tighter zone with PROPER range (never same value)
@@ -313,30 +321,13 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   };
   const decimals = getDecimalPlaces(price);
   
-  // Ensure minimum spread of 2% of price, never same value
-  const minSpread = price * 0.02;
-  const tightRange = Math.max(minSpread, range * 0.15);
-  const entryMid = bias === 'LONG' 
-    ? low24h + range * 0.25 
-    : bias === 'SHORT'
-      ? high24h - range * 0.25
-      : price; // NEUTRAL uses current price as mid
-  const tightZoneLow = entryMid - tightRange / 2;
-  const tightZoneHigh = entryMid + tightRange / 2;
-  const tightZone = `$${tightZoneLow.toFixed(decimals)} – $${tightZoneHigh.toFixed(decimals)}`;
-
-  // Generate scenarios
-  const keySupport = low24h + range * 0.15;
-  const keyResistance = high24h - range * 0.15;
-  const scenarios = generateIfThenScenarios({
-    price,
-    high: high24h,
-    low: low24h,
-    bias,
-    keySupport,
-    keyResistance
-  });
-
+  // Entry and scenario levels must come from validated OHLC candle history.
+  const tightZone = hasFreshOHLC ? precisionEntry.zone : 'Unavailable — waiting for fresh OHLC candles';
+  const keySupport = hasFreshOHLC ? candleLow : 0;
+  const keyResistance = hasFreshOHLC ? candleHigh : 0;
+  const scenarios = hasFreshOHLC ? generateIfThenScenarios({
+    price, high: candleHigh, low: candleLow, bias, keySupport, keyResistance
+  }) : [];
   // Build KEY insights — BIAS-ALIGNED only (no contradictions)
   const keyInsights: string[] = [];
   
@@ -787,7 +778,7 @@ ${historicalContext}
 
 ━━━ 📊 MARKET PULSE (Current Market Sentiment) ━━━━━━━━━
 
-😊 Fear & Greed: [${fearGreedVisual.bar}] ${fearGreed} ${fearGreedVisual.emoji} ${fearGreedVisual.label}
+${fearGreedVisual ? `😊 Fear & Greed: [${fearGreedVisual.bar}] ${fearGreed} ${fearGreedVisual.emoji} ${fearGreedVisual.label}` : 'Fear & Greed: Unavailable — no verified provider data'}
    └─ Measures overall market emotion (0=Extreme Fear, 100=Extreme Greed)
    └─ Source: ${sentimentData?.fearGreed?.isLive ? 'Live sentiment feed' : 'Sentiment unavailable — neutral placeholder not used as evidence'}
 🐋 Whale Activity: ${getWhaleVisual(onChainMetrics.whaleActivity.netFlow, onChainMetrics.whaleActivity.buying, onChainMetrics.whaleActivity.selling)}
