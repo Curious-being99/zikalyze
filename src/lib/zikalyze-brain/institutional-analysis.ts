@@ -17,6 +17,8 @@ export function analyzeInstitutionalVsRetail(data: {
   // Only verified ETF/on-chain evidence may influence institutional bias.
   // Missing holder/flow data is unknown, not evidence of distribution.
   const hasVerifiedOnChain = !['derived-deterministic', 'derived', 'unavailable'].includes(onChain.source);
+  let instBullSignals = 0;
+  let instBearSignals = 0;
   if (etfFlow) {
     const netFlow = etfFlow.btcNetFlow24h || etfFlow.ethNetFlow24h;
     if (netFlow > 100) instBullSignals += 2;
