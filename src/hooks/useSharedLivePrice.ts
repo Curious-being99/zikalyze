@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useState, useRef } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { useCryptoPrices } from "./useCryptoPrices";
 
 interface SharedLivePriceData {
@@ -30,8 +30,8 @@ interface CoinGeckoMarketRow {
   total_volume?: number | null;
 }
 
-const PRICE_REFRESH_MS = 15_000;
-const MAX_LIVE_AGE_MS = 25_000;
+const PRICE_REFRESH_MS = 30_000;
+const MAX_LIVE_AGE_MS = 45_000;
 
 /**
  * Shared market-price resolver.
@@ -60,7 +60,7 @@ export const useSharedLivePrice = (
     let controller: AbortController | null = null;
 
     const fetchAggregatedPrice = async () => {
-      if (!coinGeckoId || exchangeLiveRef.current) return;
+      if (!coinGeckoId) return;
 
       controller?.abort();
       controller = new AbortController();
