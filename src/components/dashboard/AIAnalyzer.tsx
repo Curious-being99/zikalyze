@@ -1164,7 +1164,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
               ))}
             </div>
           ) : (
-            {analysisResult && hasAnalyzed && !selectedHistory ? (
+            analysisResult && hasAnalyzed && !selectedHistory ? (
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-semibold">{crypto.toUpperCase()} decision</span>
@@ -1195,7 +1195,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
                 {displayedText}
                 {(isAnalyzing || charIndexRef.current < fullAnalysis.length) && <span className="animate-pulse text-primary">▌</span>}
               </div>
-            )}
+            )
           )}
         </div>
         
