@@ -176,6 +176,24 @@ const Dashboard = () => {
             ))}
           </div>
 
+          {/* AI Analyzer — original position directly beneath the timeframe selector */}
+          <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.2s' } : undefined}>
+            <ErrorBoundary componentName="AI Analyzer" fallback={<ChartErrorFallback />}>
+              <Suspense fallback={<ChartSkeleton />}>
+                <AIAnalyzer
+                  crypto={selectedCrypto}
+                  price={selected.price}
+                  change={selected.change}
+                  high24h={liveData?.high_24h}
+                  low24h={liveData?.low_24h}
+                  volume={liveData?.total_volume}
+                  marketCap={liveData?.market_cap}
+                  isLive={isLive}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+
           {/* Live On-Chain Data */}
           <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.25s' } : undefined}>
             <ErrorBoundary componentName="On-Chain Metrics" fallback={<MinimalErrorFallback />}>
@@ -192,22 +210,8 @@ const Dashboard = () => {
             </ErrorBoundary>
           </div>
 
-          {/* AI Analyzer & Sentiment Analysis Grid */}
-          <div className={`grid gap-4 md:gap-6 lg:grid-cols-2${isRevealing ? ' card-reveal' : ''}`} style={isRevealing ? { animationDelay: '0.35s' } : undefined}>
-            <ErrorBoundary componentName="AI Analyzer" fallback={<ChartErrorFallback />}>
-              <Suspense fallback={<ChartSkeleton />}>
-                <AIAnalyzer 
-                  crypto={selectedCrypto} 
-                  price={selected.price} 
-                  change={selected.change}
-                  high24h={liveData?.high_24h}
-                  low24h={liveData?.low_24h}
-                  volume={liveData?.total_volume}
-                  marketCap={liveData?.market_cap}
-                  isLive={isLive}
-                />
-              </Suspense>
-            </ErrorBoundary>
+          {/* Community sentiment remains separate from the analyzer controls */}
+          <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.35s' } : undefined}>
             <ErrorBoundary componentName="Sentiment Analysis" fallback={<ChartErrorFallback />}>
               <Suspense fallback={<ChartSkeleton />}>
                 <SentimentAnalysis
