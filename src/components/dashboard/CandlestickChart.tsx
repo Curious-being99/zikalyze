@@ -39,7 +39,13 @@ const CandlestickChart = ({ crypto = "BTC" }: CandlestickChartProps) => {
     return `https://s.tradingview.com/widgetembed/?${params.toString()}`;
   }, [symbol]);
 
-  // Reset iframe state when the selected asset changes, so one failed symbol\n  // does not leave the next chart permanently in its error state.\n  useEffect(() => {\n    setLoaded(false);\n    setFailed(false);\n  }, [chartUrl]);\n\n  return (
+  // Reset iframe state when the selected asset changes.
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+  }, [chartUrl]);
+
+  return (
     <section className="w-full min-w-0 overflow-hidden rounded-2xl border border-border bg-card p-3 sm:p-5">
       <header className="mb-3 flex items-center justify-between gap-3">
         <div className="min-w-0">
