@@ -48,10 +48,9 @@ interface AIAnalyzerProps {
 }
 
 // Analysis runs locally in the browser; no AI service URL or API key is required.
-const CHARS_PER_FRAME = 12; // Much faster rendering
-const FRAME_INTERVAL = 8; // 120fps smooth
-const STREAMING_INTERVAL = 2000; // Re-process every 2 seconds when streaming
-const SCROLL_COMPLETION_DELAY = 50; // Delay for DOM update before final smooth scroll
+const CHARS_PER_FRAME = 4; // Natural typewriter cadence without excessive React renders
+const FRAME_INTERVAL = 16; // One UI update per animation frame (~60fps)
+const STREAMING_INTERVAL = 2000; // Background learning cadence
 
 const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap, isLive }: AIAnalyzerProps) => {
   const { t, i18n } = useTranslation();
@@ -211,21 +210,20 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     t("analyzer.generating", "Generating insights...")
   ];
 
-  // Scroll to bottom - uses instant scroll during animation to prevent flickering
-  // Only uses smooth scroll when animation completes
-  const scrollToBottom = useCallback((smooth = false) => {
-    if (scrollContainerRef.current) {
-      if (smooth) {
-        // Smooth scroll for user-triggered or completion scrolls
-        scrollContainerRef.current.scrollTo({
-          top: scrollContainerRef.current.scrollHeight,
-          behavior: "smooth"
-        });
-      } else {
-        // Instant scroll during animation to prevent flickering from overlapping smooth scrolls
-        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-      }
-    }
+  // Auto-follow output only while the reader is already near the bottom.
+  // Manual upward scrolling disables follow so new tokens never fight the user's gesture.
+  const autoFollowOutputRef = useRef(true);
+  const handleOutputScroll = useCallback(() => {
+    const element = scrollContainerRef.current;
+    if (!element) return;
+    const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+    autoFollowOutputRef.current = distanceFromBottom < 72;
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    const element = scrollContainerRef.current;
+    if (!element || !autoFollowOutputRef.current) return;
+    element.scrollTop = element.scrollHeight;
   }, []);
 
   // Smooth typewriter effect using requestAnimationFrame
@@ -242,14 +240,11 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
           setDisplayedText(fullAnalysis.slice(0, nextIndex));
           charIndexRef.current = nextIndex;
           lastFrameTimeRef.current = timestamp;
-          // Use instant scroll during animation to prevent flickering
-          scrollToBottom(false);
-          
-          // If animation just completed, do one final smooth scroll for polish (only once)
-          if (charIndexRef.current >= fullAnalysis.length && !completionScrollDoneRef.current) {
+          // Follow the typewriter only if the user has not scrolled away from the bottom.
+          // This keeps scroll handling lightweight and avoids fighting touch scrolling.
+          scrollToBottom();
+          if (charIndexRef.current >= fullAnalysis.length) {
             completionScrollDoneRef.current = true;
-            // Small delay to let the DOM update, then smooth scroll
-            setTimeout(() => scrollToBottom(true), SCROLL_COMPLETION_DELAY);
           }
         }
       }
@@ -1124,7 +1119,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
               {copied ? <Check className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
             </Button>
           )}
-        <div ref={scrollContainerRef} className="min-h-[180px] max-h-[350px] overflow-y-auto p-4 rounded-xl bg-background/50 border border-border/50">
+        <div ref={scrollContainerRef} onScroll={handleOutputScroll} className="min-h-[180px] max-h-[350px] overflow-y-auto overscroll-contain touch-pan-y p-4 rounded-xl bg-background/50 border border-border/50">
           {/* Selected History Indicator */}
           {selectedHistory && (
             <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground bg-secondary/50 px-2 py-1 rounded-lg">
@@ -1164,7 +1159,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
               ))}
             </div>
           ) : (
-            analysisResult && hasAnalyzed && !selectedHistory ? (
+            analysisResult && hasAnalyzed && !selectedHistory && charIndexRef.current >= fullAnalysis.length ? (
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-semibold">{crypto.toUpperCase()} decision</span>
