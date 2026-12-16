@@ -377,6 +377,8 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     setCurrentAnalysisId(null);
     setFeedbackSubmitted(false);
     charIndexRef.current = 0;
+    lastFrameTimeRef.current = 0;
+    autoFollowOutputRef.current = true;
 
     try {
       const toFrame = (frame: (typeof multiTfData)["1h"], timeframe: Timeframe): TimeframeAnalysisInput | null =>
