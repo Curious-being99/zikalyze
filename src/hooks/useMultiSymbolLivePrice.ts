@@ -17,9 +17,8 @@ interface MultiPriceState {
   connectedSymbols: string[];
 }
 
-// Supabase project URL for WebSocket proxy
-const SUPABASE_PROJECT_ID = "eqtzrftndyninwasclfd";
-const WS_PROXY_URL = `wss://${SUPABASE_PROJECT_ID}.supabase.co/functions/v1/crypto-ws-proxy`;
+// Public Binance combined-stream endpoint; no proxy or Supabase dependency.
+const BINANCE_STREAM_URL = "wss://stream.binance.com:9443/stream";
 
 const CONNECTION_TIMEOUT = 10000;
 const RECONNECT_DELAY = 2000;
@@ -27,7 +26,7 @@ const MAX_RECONNECT_ATTEMPTS = 5;
 
 export const useMultiSymbolLivePrice = (
   symbols: string[],
-  fallbackPrices?: Record<string, { price: number; change24h: number }>
+  _fallbackPrices?: Record<string, { price: number; change24h: number }>
 ) => {
   const [state, setState] = useState<MultiPriceState>({
     prices: {},
@@ -75,7 +74,8 @@ export const useMultiSymbolLivePrice = (
 
     // Build WebSocket URL with multiple symbols
     const symbolsParam = symbolList.join(',');
-    const wsUrl = `${WS_PROXY_URL}?symbols=${symbolsParam}`;
+    const streams = symbolList.slice(0, 100).map(s => `${s.toLowerCase()}usdt@ticker`).join('/');
+    const wsUrl = `${BINANCE_STREAM_URL}?streams=${encodeURIComponent(streams)}`;
 
     console.log(`[MultiPrice] Connecting for ${symbolList.length} symbols`);
 
@@ -105,7 +105,7 @@ export const useMultiSymbolLivePrice = (
           ...prev, 
           isLive: true, 
           isConnecting: false,
-          source: 'Binance (Proxy)',
+          source: 'Binance',
           connectedSymbols: symbolList,
         }));
       };
@@ -114,34 +114,26 @@ export const useMultiSymbolLivePrice = (
         if (!isMountedRef.current) return;
         
         try {
-          const data = JSON.parse(event.data);
-          
-          // Handle ticker updates
-          if (data.type === 'ticker' && data.source === 'binance') {
-            setState(prev => ({
-              ...prev,
-              prices: {
-                ...prev.prices,
-                [data.symbol]: {
-                  price: data.price,
-                  change24h: data.change24h,
-                  high24h: data.high24h,
-                  low24h: data.low24h,
-                  volume: data.volume,
-                  lastUpdate: Date.now(),
-                },
-              },
-              isLive: true,
-              isConnecting: false,
-            }));
-            return;
-          }
-          
-          // Handle connection confirmation
-          if (data.type === 'connected') {
-            console.log(`[MultiPrice] Proxy confirmed ${data.streamCount} streams`);
-            return;
-          }
+          const envelope = JSON.parse(event.data);
+          const data = envelope?.data ?? envelope;
+          // Binance combined ticker stream: validate every field before accepting it.
+          const symbol = typeof data?.s === "string" ? data.s.replace(/USDT$/i, "").toUpperCase() : "";
+          const price = Number(data?.c);
+          const change24h = Number(data?.P);
+          const high24h = Number(data?.h);
+          const low24h = Number(data?.l);
+          const volume = Number(data?.v);
+          if (!symbol || !symbolList.includes(symbol) ||
+              ![price, change24h, high24h, low24h, volume].every(Number.isFinite) ||
+              price <= 0 || high24h <= 0 || low24h <= 0 || low24h > high24h) return;
+          setState(prev => ({
+            ...prev,
+            prices: { ...prev.prices, [symbol]: {
+              price, change24h, high24h, low24h, volume, lastUpdate: Date.now()
+            }},
+            isLive: true, isConnecting: false, source: "Binance",
+          }));
+
         } catch {
           // Silent parse error
         }
@@ -252,28 +244,7 @@ export const useMultiSymbolLivePrice = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbols.join(','), connect, cleanup]);
 
-  // Apply fallback prices when not live
-  useEffect(() => {
-    if (!state.isLive && fallbackPrices) {
-      setState(prev => {
-        const updatedPrices = { ...prev.prices };
-        for (const [symbol, data] of Object.entries(fallbackPrices)) {
-          if (!updatedPrices[symbol] || !prev.isLive) {
-            updatedPrices[symbol] = {
-              ...updatedPrices[symbol],
-              price: data.price,
-              change24h: data.change24h,
-              lastUpdate: Date.now(),
-              high24h: updatedPrices[symbol]?.high24h || 0,
-              low24h: updatedPrices[symbol]?.low24h || 0,
-              volume: updatedPrices[symbol]?.volume || 0,
-            };
-          }
-        }
-        return { ...prev, prices: updatedPrices };
-      });
-    }
-  }, [fallbackPrices, state.isLive]);
+  // Never turn cached or prop fallback prices into exchange ticks.
 
   return {
     ...state,
