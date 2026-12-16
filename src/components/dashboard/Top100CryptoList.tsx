@@ -87,30 +87,30 @@ const CryptoRow = memo(({
         isSelected ? "bg-primary/10" : ""
       }`}
     >
-      <td className="py-2 pr-2 sm:py-3 sm:pr-4 md:pr-3">
-        <div className="flex items-center gap-2 sm:gap-3">
+      <td className="py-2 pr-1 sm:py-3 sm:pr-4 md:pr-3">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
           <img 
             src={crypto.image} 
             alt={crypto.name}
-            className="w-7 h-7 rounded-full shrink-0 sm:w-10 sm:h-10"
+            className="h-7 w-7 rounded-full shrink-0 sm:h-10 sm:w-10"
             onError={(e) => {
               (e.target as HTMLImageElement).style.display = 'none';
             }}
           />
           <div className="min-w-0">
-            <div className="font-medium text-foreground text-xs truncate max-w-[80px] sm:text-sm sm:max-w-none md:max-w-[160px]">{crypto.name}</div>
+            <div className="max-w-full truncate font-medium text-foreground text-xs sm:text-sm md:max-w-[160px]">{crypto.name}</div>
             <div className="text-xs text-muted-foreground font-semibold">{crypto.symbol.toUpperCase()}</div>
           </div>
         </div>
       </td>
-      <td className="py-2 px-2 text-right sm:py-3 sm:px-3 md:pr-3">
+      <td className="py-2 px-1 text-right sm:py-3 sm:px-3 md:pr-3">
         <PriceCell 
           price={crypto.current_price}
           flash={flash}
           formatPrice={formatPrice}
         />
       </td>
-      <td className="py-2 px-2 text-right sm:py-3 md:pr-3">
+      <td className="py-2 px-1 text-right sm:py-3 md:pr-3">
         <div className={`flex items-center justify-end gap-0.5 text-xs sm:gap-1 sm:text-sm ${isPositive ? "text-success" : "text-destructive"}`}>
           {isPositive ? <TrendingUp className="w-2.5 h-2.5 sm:w-3 sm:h-3" /> : <TrendingDown className="w-2.5 h-2.5 sm:w-3 sm:h-3" />}
           {Math.abs(crypto.price_change_percentage_24h).toFixed(2)}%
@@ -144,7 +144,7 @@ const CryptoRow = memo(({
           return `${currencySymbol}${v.toFixed(0)}`;
         })()}
       </td>
-      <td className="py-2 pl-2 pr-2 text-center sm:py-3 md:text-right md:pl-0">
+      <td className="py-2 pl-0 pr-1 text-center sm:py-3 md:text-right md:pl-0">
         <Button
           variant="ghost"
           size="icon"
@@ -509,19 +509,19 @@ const Top100CryptoList = ({ onSelect, selected, prices: propPrices, loading: pro
           </div>
         )}
         
-        <div className="-mx-3 px-3 pb-2 sm:-mx-0 sm:px-0 sm:pb-0 max-h-[min(60vh,520px)] overflow-y-auto overflow-x-auto overscroll-contain touch-pan-y" data-pull-scroll-region>
-          <table className="w-full min-w-[640px]">
+        <div className="-mx-3 min-w-0 overflow-x-hidden px-3 pb-2 overscroll-contain touch-pan-y sm:mx-0 sm:px-0 sm:pb-0 max-h-[min(60vh,520px)] overflow-y-auto" data-pull-scroll-region>
+          <table className="w-full min-w-0 table-fixed">
             <thead>
               <tr className="sticky top-0 z-[1] bg-card text-left text-xs text-muted-foreground border-b border-border">
-                <th className="pb-2 pr-2 font-medium sm:pb-3 sm:pr-4 md:pr-3">Name</th>
-                <th className="pb-2 px-2 font-medium text-right sm:pb-3 md:pr-3">Price</th>
-                <th className="pb-2 px-2 font-medium text-right sm:pb-3 md:pr-3">24h %</th>
+                <th className="w-[42%] pb-2 pr-1 font-medium sm:pb-3 sm:pr-4 md:pr-3">Name</th>
+                <th className="w-[24%] pb-2 px-1 font-medium text-right sm:pb-3 md:pr-3">Price</th>
+                <th className="w-[24%] pb-2 px-1 font-medium text-right sm:pb-3 md:pr-3">24h %</th>
                 <th className="pb-2 px-2 font-medium text-right hidden sm:table-cell sm:pb-3 md:pr-4">Market Cap</th>
                 <th className="pb-2 px-2 font-medium text-right hidden md:table-cell sm:pb-3 md:pr-4">Circulating Supply</th>
                 <th className="pb-2 px-2 font-medium text-right hidden sm:pb-3 md:pr-3">24h High</th>
                 <th className="pb-2 px-2 font-medium text-right hidden sm:pb-3 md:pr-3">24h Low</th>
                 <th className="pb-2 px-2 font-medium text-right hidden sm:pb-3 md:pr-3">Volume</th>
-                <th className="pb-2 pl-2 pr-2 font-medium text-center sm:pb-3 md:text-right md:pl-0">Alert</th>
+                <th className="w-[10%] pb-2 pl-0 pr-1 font-medium text-center sm:pb-3 md:text-right md:pl-0">Alert</th>
               </tr>
             </thead>
             <tbody>
