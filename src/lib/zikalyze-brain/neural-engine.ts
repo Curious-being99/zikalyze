@@ -100,7 +100,7 @@ export interface PredictionRecord {
   confidence: number;
   priceAtPrediction: number;
   priceAfter?: number;
-  outcome?: 'CORRECT' | 'INCORRECT' | 'PENDING';
+  outcome?: 'CORRECT' | 'INCORRECT' | 'PENDING' | 'EXPIRED';
   returnPercent?: number;
   marketKey?: string;
   horizonMs?: number;
@@ -467,16 +467,22 @@ export class ZikalyzeNeuralNetwork {
    */
   validatePendingPredictions(marketKey: string, actualPrice: number, now: number = Date.now()): number {
     if (!Number.isFinite(actualPrice) || actualPrice <= 0) return 0;
-    const due = this.predictionHistory.filter(record =>
-      record.marketKey === marketKey &&
-      record.outcome === 'PENDING' &&
-      now >= record.timestamp + (record.horizonMs ?? 4 * 60 * 60 * 1000)
-    );
+    const GRACE_PERIOD_MS = 30 * 60 * 1000;
     let resolved = 0;
-    for (const record of due) {
+    for (const record of this.predictionHistory) {
+      if (record.marketKey !== marketKey || record.outcome !== 'PENDING') continue;
+      const dueAt = record.timestamp + (record.horizonMs ?? 4 * 60 * 60 * 1000);
+      if (now < dueAt) continue;
+      if (now > dueAt + GRACE_PERIOD_MS) {
+        // Do not train on an arbitrary later price when the target horizon was missed.
+        record.outcome = 'EXPIRED';
+        resolved++;
+        continue;
+      }
       this.validatePrediction(record.timestamp, actualPrice);
       resolved++;
     }
+    if (resolved > 0) this.saveHistory();
     return resolved;
   }
 
@@ -485,7 +491,7 @@ export class ZikalyzeNeuralNetwork {
    */
   validatePrediction(timestamp: number, actualPrice: number): boolean {
     const record = this.predictionHistory.find(r => r.timestamp === timestamp);
-    if (!record || record.outcome !== 'PENDING') return false;
+    if (!record || record.outcome !== 'PENDING' || !Number.isFinite(actualPrice) || actualPrice <= 0 || record.priceAtPrediction <= 0) return false;
 
     const returnPercent = ((actualPrice - record.priceAtPrediction) / record.priceAtPrediction) * 100;
     record.priceAfter = actualPrice;
@@ -512,10 +518,11 @@ export class ZikalyzeNeuralNetwork {
     totalPredictions: number;
     pendingPredictions: number;
     validatedPredictions: number;
+    expiredPredictions: number;
     accuracy: number;
   } {
     const history = marketKey ? this.predictionHistory.filter(r => r.marketKey === marketKey) : this.predictionHistory;
-    const validated = history.filter(r => r.outcome !== 'PENDING');
+    const validated = history.filter(r => r.outcome === 'CORRECT' || r.outcome === 'INCORRECT');
     const correct = validated.filter(r => r.outcome === 'CORRECT').length;
 
     return {
@@ -524,6 +531,7 @@ export class ZikalyzeNeuralNetwork {
       totalPredictions: history.length,
       pendingPredictions: history.filter(r => r.outcome === 'PENDING').length,
       validatedPredictions: validated.length,
+      expiredPredictions: history.filter(r => r.outcome === 'EXPIRED').length,
       accuracy: validated.length > 0 ? (correct / validated.length) * 100 : 0
     };
   }
@@ -1216,8 +1224,9 @@ export class HybridConfirmationSystem {
     // Collect at most one forward-labelled sample per asset per horizon.
     // A later market price, never a user rating or model confidence, supplies the label.
     if (recordTrainingSample && features[0] > 0) {
+      const samplePrediction = this.neuralEngine.predict(features, newsTexts);
       this.neuralEngine.neuralNetwork.recordPrediction(
-        features, algorithmResult.bias, algorithmResult.confidence, features[0],
+        features, samplePrediction.direction, samplePrediction.confidence * 100, features[0],
         marketKey, 4 * 60 * 60 * 1000
       );
     }
