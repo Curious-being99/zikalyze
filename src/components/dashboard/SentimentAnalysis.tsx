@@ -32,7 +32,8 @@ const SentimentAnalysis = ({ crypto }: SentimentAnalysisProps) => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/social-rss?symbol=${encodeURIComponent(crypto.toUpperCase())}`, {
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || (window.location.protocol === "capacitor:" ? "https://zikalyze.com" : window.location.origin)).replace(/\\/$/, "");
+      const response = await fetch(`${apiBase}/api/social-rss?symbol=${encodeURIComponent(crypto.toUpperCase())}`, {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(15000)
       });
