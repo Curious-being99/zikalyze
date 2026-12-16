@@ -55,6 +55,7 @@ const STREAMING_INTERVAL = 2000; // Background learning cadence
 const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap, isLive }: AIAnalyzerProps) => {
   const { t, i18n } = useTranslation();
   const [displayedText, setDisplayedText] = useState("");
+  const [isTypingComplete, setIsTypingComplete] = useState(false);
   const [fullAnalysis, setFullAnalysis] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
@@ -231,6 +232,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     // Reset completion scroll flag when new analysis starts
     if (fullAnalysis.length === 0) {
       completionScrollDoneRef.current = false;
+      setIsTypingComplete(false);
     }
     
     const animate = (timestamp: number) => {
@@ -243,8 +245,9 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
           // Follow the typewriter only if the user has not scrolled away from the bottom.
           // This keeps scroll handling lightweight and avoids fighting touch scrolling.
           scrollToBottom();
-          if (charIndexRef.current >= fullAnalysis.length) {
+          if (isTypingComplete) {
             completionScrollDoneRef.current = true;
+            setIsTypingComplete(true);
           }
         }
       }
@@ -371,6 +374,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     setIsAnalyzing(true);
     setHasAnalyzed(false);
     setDisplayedText("");
+    setIsTypingComplete(false);
     setFullAnalysis("");
     setAnalysisResult(null);
     setProcessingStep(0);
@@ -1161,7 +1165,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
               ))}
             </div>
           ) : (
-            analysisResult && hasAnalyzed && !selectedHistory && charIndexRef.current >= fullAnalysis.length ? (
+            analysisResult && hasAnalyzed && !selectedHistory && isTypingComplete ? (
               <div className="space-y-3 text-sm">
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-semibold">{crypto.toUpperCase()} decision</span>
@@ -1197,7 +1201,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
         </div>
         
         {/* Inline Feedback Prompt */}
-        {hasAnalyzed && !selectedHistory && fullAnalysis && charIndexRef.current >= fullAnalysis.length && !feedbackSubmitted && currentAnalysisId && (
+        {hasAnalyzed && !selectedHistory && fullAnalysis && isTypingComplete && !feedbackSubmitted && currentAnalysisId && (
           <div className="mt-3 p-3 rounded-xl bg-gradient-to-r from-primary/5 to-chart-cyan/5 border border-primary/20 animate-fade-in">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
