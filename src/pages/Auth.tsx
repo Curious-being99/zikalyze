@@ -231,12 +231,11 @@ const SignUpForm = () => {
 // Sign In Form
 const SignInForm = () => {
   const navigate = useNavigate();
-  const { signInWithKey, recoverWallet, isProcessing, isSignedIn } = useAuth();
+  const { signInWithKey, isProcessing, isSignedIn } = useAuth();
   const isNativeApp = useIsNativeApp();
   const [mode, setMode] = useState<"key" | "recover">("key");
   const [privateKey, setPrivateKey] = useState("");
   const [showKey, setShowKey] = useState(false);
-  const [privateKey, setPrivateKey] = useState("");
   const [honeypot, setHoneypot] = useState(""); // Honeypot field for bot detection
 
   // Bot protection
