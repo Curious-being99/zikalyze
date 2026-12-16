@@ -2,9 +2,13 @@ import http from "node:http";
 
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || "0.0.0.0";
-const API_KEY = process.env.AI_API_KEY || process.env.OPENAI_API_KEY;
+// Default provider is a local Ollama model: no API key and no paid cloud inference.
+const API_KEY = process.env.AI_API_KEY || process.env.OPENAI_API_KEY || "";
 const AI_BASE_URL = (process.env.AI_BASE_URL || "https://api.openai.com/v1").replace(/\/$/, "");
 const AI_MODEL = process.env.AI_MODEL || "gpt-4.1-mini";
+const OLLAMA_BASE_URL = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/$/, "");
+const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
+const PROVIDER = API_KEY ? "openai-compatible" : "ollama-local";
 const ALLOWED_ORIGINS = new Set((process.env.ALLOWED_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173,https://zikalyze.com,https://www.zikalyze.com").split(",").map(v => v.trim()).filter(Boolean));
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = Number(process.env.AI_RATE_LIMIT_PER_MINUTE || 12);
@@ -85,11 +89,14 @@ const server = http.createServer(async (req,res) => {
   const origin = allowed(req);
   if (origin === null) return json(res,403,{error:"Origin not allowed"},"null");
   if (req.method === "OPTIONS") return json(res,204,{},origin);
-  if (req.method === "GET" && req.url === "/health") return json(res,200,{ok:true,service:"zikalyze-ai-agent",providerConfigured:Boolean(API_KEY)},origin);
+  if (req.method === "GET" && req.url === "/health") return json(res,200,{
+    ok:true,service:"zikalyze-ai-agent",provider:PROVIDER,
+    model:API_KEY?AI_MODEL:OLLAMA_MODEL,apiKeyRequired:false,
+    localModelRequired:!API_KEY,ollamaBaseUrl:API_KEY?undefined:OLLAMA_BASE_URL
+  },origin);
   if (req.method !== "POST" || req.url !== "/api/ai/analyze") return json(res,404,{error:"Not found"},origin);
   const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
   if (!rateLimit(ip)) return json(res,429,{error:"Rate limit reached. Try again in one minute."},origin);
-  if (!API_KEY) return json(res,503,{error:"AI provider is not configured on the server. Set AI_API_KEY."},origin);
   try {
     const body = await parseBody(req);
     const symbol = String(body.symbol || "").toUpperCase();
@@ -105,36 +112,66 @@ const server = http.createServer(async (req,res) => {
     let answer = "";
     let toolCount = 0;
     for (let round=0; round<5; round++) {
-      const response = await fetch(`${AI_BASE_URL}/chat/completions`,{
-        method:"POST",headers:{Authorization:`Bearer ${API_KEY}`,"Content-Type":"application/json"},
-        body:JSON.stringify({model:AI_MODEL,messages,tools,tool_choice:"auto",temperature:0.15,max_tokens:1500}),
-        signal:AbortSignal.timeout(40_000)
-      });
-      if (!response.ok) {
-        const detail = (await response.text()).slice(0,400);
-        console.error("AI provider response",response.status,detail);
-        return json(res,502,{error:response.status===429?"AI provider rate limit reached":"AI provider request failed",providerStatus:response.status},origin);
+      let message;
+      if (API_KEY) {
+        const response = await fetch(`${AI_BASE_URL}/chat/completions`,{
+          method:"POST",headers:{Authorization:`Bearer ${API_KEY}`,"Content-Type":"application/json"},
+          body:JSON.stringify({model:AI_MODEL,messages,tools,tool_choice:"auto",temperature:0.15,max_tokens:1500}),
+          signal:AbortSignal.timeout(40_000)
+        });
+        if (!response.ok) {
+          const detail = (await response.text()).slice(0,400);
+          console.error("AI provider response",response.status,detail);
+          return json(res,502,{error:response.status===429?"AI provider rate limit reached":"AI provider request failed",providerStatus:response.status},origin);
+        }
+        const payload = await response.json();
+        message = payload.choices?.[0]?.message;
+      } else {
+        // Ollama runs on the same machine as this Node service. The browser never
+        // receives a model credential, and no third-party API key is involved.
+        const ollamaMessages = messages.map(item => ({
+          role:item.role, content:item.content || "",
+          ...(item.tool_calls ? {tool_calls:item.tool_calls.map(call=>({
+            function:{name:call.function.name,arguments:call.function.arguments}
+          }))} : {})
+        }));
+        const response = await fetch(`${OLLAMA_BASE_URL}/api/chat`,{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({model:OLLAMA_MODEL,messages:ollamaMessages,tools,stream:false,
+            options:{temperature:0.15,num_predict:1500}}),
+          signal:AbortSignal.timeout(90_000)
+        });
+        if (!response.ok) {
+          const detail=(await response.text()).slice(0,300);
+          throw new Error(`Local Ollama model request failed (HTTP ${response.status}): ${detail}. Check that Ollama is running and run: ollama pull ${OLLAMA_MODEL}`);
+        }
+        const payload=await response.json();
+        message=payload.message;
       }
-      const payload = await response.json();
-      const message = payload.choices?.[0]?.message;
-      if (!message) throw new Error("AI provider returned no message");
+      if (!message) throw new Error("AI model returned no message");
       messages.push(message);
       if (!message.tool_calls?.length) { answer = String(message.content || ""); break; }
       for (const call of message.tool_calls) {
         if (++toolCount > 8) throw new Error("Agent tool-call limit reached");
         let result;
-        try { result = localTool(call.function.name,JSON.parse(call.function.arguments || "{}"),market); }
+        try { result = localTool(call.function.name,call.function.arguments || {},market); }
         catch (error) { result = {error:error instanceof Error?error.message:"Tool failed"}; }
-        messages.push({role:"tool",tool_call_id:call.id,content:JSON.stringify(result)});
+        messages.push(API_KEY
+          ? {role:"tool",tool_call_id:call.id,content:JSON.stringify(result)}
+          : {role:"tool",content:JSON.stringify(result)});
       }
     }
     if (!answer.trim()) throw new Error("Agent did not complete its analysis");
-    return json(res,200,{ok:true,symbol,timeframe,model:AI_MODEL,analysis:answer,toolsUsed:toolCount,
+    return json(res,200,{ok:true,symbol,timeframe,provider:PROVIDER,model:API_KEY?AI_MODEL:OLLAMA_MODEL,analysis:answer,toolsUsed:toolCount,
       generatedAt:new Date().toISOString(),dataQuality:market.dataQuality ?? "not provided",
       disclaimer:"AI-generated research, not financial advice. Verify source data and levels independently."},origin);
   } catch(error) {
     console.error("Zikalyze AI agent error",error);
-    return json(res,500,{error:error instanceof Error?error.message:"Unexpected server error"},origin);
+    const message=error instanceof Error?error.message:"Unexpected server error";
+    const unavailable=/ECONNREFUSED|fetch failed/i.test(message);
+    return json(res,unavailable?503:500,{error:unavailable
+      ? `No local AI model is reachable at ${OLLAMA_BASE_URL}. Install Ollama, start it, and run: ollama pull ${OLLAMA_MODEL}. No API key is needed.`
+      : message,provider:PROVIDER},origin);
   }
 });
 server.listen(PORT,HOST,()=>console.log(`Zikalyze AI API listening on http://${HOST}:${PORT}`));
