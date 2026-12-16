@@ -22,6 +22,20 @@ buildscript {
 apply from: "variables.gradle"
 
 allprojects {
+    // Capacitor Android is a separate Gradle project. Its buildscript classpath
+    // needs the mirror too; root buildscript repositories do not automatically
+    // apply to child-project buildscript configurations.
+    buildscript {
+        repositories {
+            google()
+            maven {
+                url 'https://maven-central.storage-download.googleapis.com/maven2/'
+            }
+            mavenCentral()
+            gradlePluginPortal()
+        }
+    }
+
     repositories {
         google()
         // Keep the mirror available for project and plugin-transitive dependencies too.
