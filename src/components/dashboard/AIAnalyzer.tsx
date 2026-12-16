@@ -123,7 +123,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
   // Build actual data source string for analysis
   const buildDataSourceString = () => {
     const sources: string[] = [];
-    if (liveData.priceIsLive) sources.push('WebSocket');
+    if (liveData.priceIsLive) sources.push(liveData.source || 'Verified market feed');
     if (onChainMetrics && streamStatus === 'connected') sources.push('On-Chain');
     if (realTimeFearGreed?.isLive) sources.push('Fear&Greed');
     if (chartAPI.isLive) sources.push('ChartAPI');
