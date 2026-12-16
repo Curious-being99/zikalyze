@@ -85,10 +85,82 @@ const tools = [
   {type:"function",function:{name:"inspect_candles",description:"Inspect real OHLC candles supplied in the market snapshot.",parameters:{type:"object",properties:{timeframe:{type:"string",enum:["15m","1h","4h","1d","1w"]}},required:["timeframe"],additionalProperties:false}}},
   {type:"function",function:{name:"calculate_risk",description:"Calculate risk reward and validate direction for proposed levels.",parameters:{type:"object",properties:{direction:{type:"string",enum:["LONG","SHORT"]},entry:{type:"number"},stop:{type:"number"},target:{type:"number"}},required:["direction","entry","stop","target"],additionalProperties:false}}}
 ];
+
+const rssCache = new Map();
+const RSS_TTL_MS = 120_000;
+const RSS_FEEDS = [
+  { source:"CoinDesk", platform:"news", url:"https://www.coindesk.com/arc/outboundfeeds/rss/" },
+  { source:"Cointelegraph", platform:"news", url:"https://cointelegraph.com/rss" },
+  { source:"Bitcoin Magazine", platform:"news", url:"https://bitcoinmagazine.com/.rss/full/" }
+];
+const escapeXml = value => String(value || "").replace(/&amp;/g,"&").replace(/&lt;/g,"<")
+  .replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'")
+  .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").trim();
+const tagValue = (xml, names) => {
+  for (const name of names) {
+    const match = xml.match(new RegExp("<" + name + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + name + ">", "i"));
+    if (match) return escapeXml(match[1].replace(/<[^>]+>/g," "));
+  }
+  return "";
+};
+const classifyHeadline = title => {
+  const value = title.toLowerCase();
+  const bullish = ["surge","rally","soar","gain","bullish","adoption","approval","inflow","breakout","partnership","launch"].filter(w=>value.includes(w)).length;
+  const bearish = ["crash","plunge","hack","exploit","lawsuit","ban","selloff","bearish","outflow","liquidation","drop"].filter(w=>value.includes(w)).length;
+  return bullish > bearish ? "bullish" : bearish > bullish ? "bearish" : "neutral";
+};
+const parseRss = (xml, source, platform, symbol) => {
+  const blocks = [...xml.matchAll(/<(item|entry)(?:\\s[^>]*)?>([\\s\\S]*?)<\\/\\1>/gi)];
+  return blocks.map((match, index) => {
+    const body = match[2];
+    const title = tagValue(body, ["title"]);
+    const linkTag = body.match(/<link\\b[^>]*href=["']([^"']+)["'][^>]*\\/?\s*>/i);
+    const link = linkTag?.[1] || tagValue(body, ["link"]);
+    const date = tagValue(body, ["pubDate","published","updated","dc:date"]);
+    const publishedAt = date && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : null;
+    return { id: source + ":" + (link || index), source, platform, title, url:link,
+      publishedAt, sentiment:classifyHeadline(title), symbol };
+  }).filter(item => item.title && /^https?:\\/\\//i.test(item.url));
+};
+async function fetchRssFeed(feed, symbol) {
+  const url = feed.platform === "reddit"
+    ? "https://www.reddit.com/search.rss?q=" + encodeURIComponent(symbol + " cryptocurrency") + "&sort=new&t=week"
+    : feed.url;
+  const response = await fetch(url,{headers:{"Accept":"application/rss+xml, application/atom+xml, application/xml, text/xml","User-Agent":"ZikalyzeRSS/1.0 (public feed reader)"},signal:AbortSignal.timeout(10000)});
+  if (!response.ok) throw new Error(feed.source + " HTTP " + response.status);
+  const xml = await response.text();
+  const parsed = parseRss(xml,feed.source,feed.platform,symbol);
+  return parsed.filter(item => feed.platform === "reddit" || new RegExp("(^|[^A-Z0-9])" + symbol.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\const server = http.createServer(async (req,res) => {") + "([^A-Z0-9]|$)","i").test(item.title) ||
+    (symbol === "BTC" && /bitcoin/i.test(item.title)) ||
+    (symbol === "ETH" && /ethereum|ether/i.test(item.title)) ||
+    (symbol === "KAS" && /kaspa/i.test(item.title)));
+}
+async function getSocialRss(symbol) {
+  const cached = rssCache.get(symbol);
+  if (cached && Date.now()-cached.time<RSS_TTL_MS) return cached.data;
+  const feeds = [...RSS_FEEDS,{source:"Reddit Search RSS",platform:"reddit"}];
+  const results = await Promise.allSettled(feeds.map(feed=>fetchRssFeed(feed,symbol)));
+  const items = results.flatMap((result)=>result.status==="fulfilled"?result.value:[])
+    .sort((a,b)=>(Date.parse(b.publishedAt||"")||0)-(Date.parse(a.publishedAt||"")||0))
+    .filter((item,index,all)=>all.findIndex(other=>other.url===item.url)===index).slice(0,40);
+  const errors = results.flatMap((result,index)=>result.status==="rejected"?[feeds[index].source+": "+String(result.reason?.message||"feed unavailable")]:[]);
+  const data = {symbol,items,sources:results.flatMap((result,index)=>result.status==="fulfilled"&&result.value.length?[feeds[index].source]:[]),errors,fetchedAt:new Date().toISOString()};
+  rssCache.set(symbol,{time:Date.now(),data});
+  return data;
+}
+
 const server = http.createServer(async (req,res) => {
   const origin = allowed(req);
   if (origin === null) return json(res,403,{error:"Origin not allowed"},"null");
   if (req.method === "OPTIONS") return json(res,204,{},origin);
+  if (req.method === "GET" && req.url?.startsWith("/api/social-rss")) {
+    const url = new URL(req.url,"http://localhost");
+    const symbol = String(url.searchParams.get("symbol") || "").toUpperCase();
+    if (!/^[A-Z0-9]{2,12}$/.test(symbol)) return json(res,400,{error:"Invalid crypto symbol"},origin);
+    try { return json(res,200,await getSocialRss(symbol),origin); }
+    catch (error) { return json(res,502,{error:error instanceof Error?error.message:"RSS providers unavailable",symbol,items:[],sources:[],errors:["All RSS providers unavailable"]},origin); }
+  }
+
   if (req.method === "GET" && req.url === "/health") return json(res,200,{
     ok:true,service:"zikalyze-ai-agent",provider:PROVIDER,
     model:API_KEY?AI_MODEL:OLLAMA_MODEL,apiKeyRequired:false,
