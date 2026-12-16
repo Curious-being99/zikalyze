@@ -1590,53 +1590,39 @@ export function analyzeMarketStructure(
   price: number,
   high24h: number,
   low24h: number,
-  change: number
+  change: number,
+  candles: Array<{ open: number; high: number; low: number; close: number }> = []
 ): MarketStructure {
-  const range = high24h - low24h;
-  const pricePosition = range > 0 ? ((price - low24h) / range) * 100 : 50;
-  
-  // Get consistent trend from top-down
-  const topDown = performTopDownAnalysis(price, high24h, low24h, change);
-  
-  let trend: 'BULLISH' | 'BEARISH' | 'RANGING';
-  if (topDown.overallBias === 'BULLISH') trend = 'BULLISH';
-  else if (topDown.overallBias === 'BEARISH') trend = 'BEARISH';
-  else trend = 'RANGING';
-  
-  const strength = topDown.confluenceScore;
-
-  // Structure based on price position
-  const higherHighs = pricePosition > 65 && change > 0;
-  const higherLows = pricePosition > 35 && change >= 0;
-  const lowerHighs = pricePosition < 65 && change < 0;
-  const lowerLows = pricePosition < 35 && change <= 0;
-
-  // BOS/CHoCH detection
-  let lastBOS: 'BULLISH' | 'BEARISH' | null = null;
-  let lastCHoCH: 'BULLISH' | 'BEARISH' | null = null;
-
-  if (change >= 4 && pricePosition > 75) {
-    lastBOS = 'BULLISH';
-  } else if (change <= -4 && pricePosition < 25) {
-    lastBOS = 'BEARISH';
+  if (candles.length < 15 || !candles.every(c =>
+    Number.isFinite(c.open) && Number.isFinite(c.high) &&
+    Number.isFinite(c.low) && Number.isFinite(c.close) &&
+    c.high >= Math.max(c.open, c.close) && c.low <= Math.min(c.open, c.close)
+  )) {
+    return { trend: 'RANGING', strength: 0, higherHighs: false, higherLows: false,
+      lowerHighs: false, lowerLows: false, lastBOS: null, lastCHoCH: null };
   }
-
-  if (change >= 3 && pricePosition < 40) {
-    lastCHoCH = 'BULLISH'; // Reversal from lows
-  } else if (change <= -3 && pricePosition > 60) {
-    lastCHoCH = 'BEARISH'; // Reversal from highs
+  const swingHighs: number[] = [];
+  const swingLows: number[] = [];
+  for (let i = 2; i < candles.length - 2; i++) {
+    if (candles[i].high > candles[i-1].high && candles[i].high > candles[i-2].high &&
+        candles[i].high > candles[i+1].high && candles[i].high > candles[i+2].high) swingHighs.push(candles[i].high);
+    if (candles[i].low < candles[i-1].low && candles[i].low < candles[i-2].low &&
+        candles[i].low < candles[i+1].low && candles[i].low < candles[i+2].low) swingLows.push(candles[i].low);
   }
-
-  return {
-    trend,
-    strength,
-    higherHighs,
-    higherLows,
-    lowerHighs,
-    lowerLows,
-    lastBOS,
-    lastCHoCH
-  };
+  const hh = swingHighs.length >= 2 && swingHighs[swingHighs.length-1] > swingHighs[swingHighs.length-2];
+  const lh = swingHighs.length >= 2 && swingHighs[swingHighs.length-1] < swingHighs[swingHighs.length-2];
+  const hl = swingLows.length >= 2 && swingLows[swingLows.length-1] > swingLows[swingLows.length-2];
+  const ll = swingLows.length >= 2 && swingLows[swingLows.length-1] < swingLows[swingLows.length-2];
+  const trend = hh && hl ? 'BULLISH' : lh && ll ? 'BEARISH' : 'RANGING';
+  const lastClose = candles[candles.length-1].close;
+  const priorHigh = swingHighs[swingHighs.length-1];
+  const priorLow = swingLows[swingLows.length-1];
+  const lastBOS = priorHigh !== undefined && lastClose > priorHigh ? 'BULLISH'
+    : priorLow !== undefined && lastClose < priorLow ? 'BEARISH' : null;
+  const lastCHoCH = trend === 'BEARISH' && lastBOS === 'BULLISH' ? 'BULLISH'
+    : trend === 'BULLISH' && lastBOS === 'BEARISH' ? 'BEARISH' : null;
+  return { trend, strength: (Number(hh)+Number(hl)+Number(lh)+Number(ll))*25,
+    higherHighs: hh, higherLows: hl, lowerHighs: lh, lowerLows: ll, lastBOS, lastCHoCH };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1649,8 +1635,19 @@ export function generatePrecisionEntry(
   low24h: number,
   change: number,
   bias: 'LONG' | 'SHORT' | 'NEUTRAL',
-  volumeStrength: string
+  volumeStrength: string,
+  candles: Array<{ open: number; high: number; low: number; close: number }> = []
 ): PrecisionEntry {
+  if (candles.length < 20) {
+    return { timing: 'AVOID', zone: 'Unavailable — insufficient verified OHLC candles',
+      trigger: 'Wait for a complete live candle series',
+      confirmation: 'No entry confirmation without real candle data',
+      invalidation: 'Unavailable', volumeCondition: 'Unavailable',
+      structureStatus: 'Unavailable', movementPhase: 'UNKNOWN' };
+  }
+  high24h = Math.max(...candles.slice(-50).map(c => c.high));
+  low24h = Math.min(...candles.slice(-50).map(c => c.low));
+
   // Minimum confluence threshold required to recommend a trade
   const MIN_CONFLUENCE_THRESHOLD = 45;
   
