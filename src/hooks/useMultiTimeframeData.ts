@@ -308,15 +308,28 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
         return null;
       }
       
-      let candles: CandleData[] = result.Data.Data.map((point: { time: number; open: number; high: number; low: number; close: number; volumeto: number }) => ({
-        timestamp: point.time * 1000,
-        open: point.open,
-        high: point.high,
-        low: point.low,
-        close: point.close,
-        volume: point.volumeto,
-      }));
-      
+      let candles: CandleData[] = result.Data.Data
+        .map((point: { time: number; open: number; high: number; low: number; close: number; volumeto: number }) => ({
+          timestamp: point.time * 1000,
+          open: point.open,
+          high: point.high,
+          low: point.low,
+          close: point.close,
+          volume: point.volumeto,
+        }))
+        .filter((candle: CandleData) =>
+          Number.isFinite(candle.timestamp) &&
+          [candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite) &&
+          candle.open > 0 && candle.high > 0 && candle.low > 0 && candle.close > 0 &&
+          candle.volume >= 0 &&
+          candle.low <= Math.min(candle.open, candle.close) &&
+          candle.high >= Math.max(candle.open, candle.close)
+        )
+        .sort((a: CandleData, b: CandleData) => a.timestamp - b.timestamp)
+        .filter((candle: CandleData, index: number, all: CandleData[]) =>
+          index === 0 || candle.timestamp !== all[index - 1].timestamp
+        );
+
       // Aggregate for 15m (from 1m data) and 4h (from 1h data)
       if (timeframe === '15m') {
         candles = groupCandles(candles, 15);
@@ -373,7 +386,22 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
         console.log(`[MTF] ${timeframe} no data available for ${symbol}`);
         return null;
       }
-      
+
+      // A successful HTTP response is not enough: the latest completed candle
+      // must be recent for its interval before the frame can be called live.
+      const freshnessLimitMs: Record<Timeframe, number> = {
+        '15m': 45 * 60 * 1000,
+        '1h': 3 * 60 * 60 * 1000,
+        '4h': 8 * 60 * 60 * 1000,
+        '1d': 48 * 60 * 60 * 1000,
+      };
+      const latestCandleTime = candles[candles.length - 1].timestamp;
+      const candleAge = Date.now() - latestCandleTime;
+      if (!Number.isFinite(candleAge) || candleAge < -5 * 60 * 1000 || candleAge > freshnessLimitMs[timeframe]) {
+        console.warn(`[MTF] ${timeframe} candles are stale (${Math.round(candleAge / 60000)}m old)`);
+        return null;
+      }
+
       const closes = candles.map(c => c.close);
       const swings = detectSwingPoints(candles);
       const { support, resistance } = findSupportResistance(candles);
