@@ -37,8 +37,20 @@ const SentimentAnalysis = ({ crypto }: SentimentAnalysisProps) => {
         signal: AbortSignal.timeout(15000)
       });
       if (!response.ok) throw new Error(`RSS provider returned HTTP ${response.status}`);
-      const result = await response.json() as FeedResponse;
-      if (!Array.isArray(result.items)) throw new Error("Invalid RSS response");
+      const contentType = response.headers.get("content-type") || "";
+      const body = await response.text();
+      if (!contentType.toLowerCase().includes("application/json")) {
+        const preview = body.replace(/\\s+/g, " ").slice(0, 140);
+        throw new Error(`RSS API returned non-JSON content (HTTP ${response.status}, ${contentType || "unknown content type"}). The API route may not be deployed at this host. ${preview}`);
+      }
+      let result: FeedResponse & { error?: string };
+      try {
+        result = JSON.parse(body) as FeedResponse & { error?: string };
+      } catch {
+        throw new Error("RSS API returned malformed JSON.");
+      }
+      if (!response.ok) throw new Error(result.error || `RSS provider returned HTTP ${response.status}`);
+      if (!Array.isArray(result.items)) throw new Error(result.error || "RSS API response is missing its items array");
       setData(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "RSS feeds are currently unavailable");
