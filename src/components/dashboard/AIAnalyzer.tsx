@@ -52,6 +52,13 @@ const CHARS_PER_FRAME = 4; // Natural typewriter cadence without excessive React
 const FRAME_INTERVAL = 16; // One UI update per animation frame (~60fps)
 const STREAMING_INTERVAL = 2000; // Background learning cadence
 
+// Guard persisted timestamps so one invalid history row cannot crash the analyzer.
+const formatAnalysisTimestamp = (value: unknown): string => {
+  if (typeof value !== "string" && typeof value !== "number" && !(value instanceof Date)) return "Date unavailable";
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? format(date, "MMM d, h:mm a") : "Date unavailable";
+};
+
 const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap, isLive }: AIAnalyzerProps) => {
   const { t, i18n } = useTranslation();
   const [displayedText, setDisplayedText] = useState("");
@@ -679,7 +686,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     charIndexRef.current = record.analysis_text.length;
     setHasAnalyzed(true);
     setShowHistory(false);
-    toast.success(`Loaded analysis from ${format(new Date(record.created_at), "MMM d, h:mm a")}`);
+    toast.success(`Loaded analysis from ${formatAnalysisTimestamp(record.created_at)}`);
   };
 
   const handleClearAnalysis = async () => {
@@ -972,7 +979,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
                         <div className="flex items-center gap-2">
                           <Clock className="h-3 w-3 text-muted-foreground" />
                           <span className="text-xs text-foreground">
-                            {format(new Date(record.created_at), "MMM d, h:mm a")}
+                            {formatAnalysisTimestamp(record.created_at)}
                           </span>
                           {record.was_correct !== null && (
                             <span className={cn(
@@ -1130,7 +1137,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
           {selectedHistory && (
             <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground bg-secondary/50 px-2 py-1 rounded-lg">
               <Clock className="h-3 w-3" />
-              <span>Viewing analysis from {format(new Date(selectedHistory.created_at), "MMM d, h:mm a")}</span>
+              <span>Viewing analysis from {formatAnalysisTimestamp(selectedHistory.created_at)}</span>
               <span className="text-foreground">@ ${Number(selectedHistory.price).toLocaleString()}</span>
             </div>
           )}
