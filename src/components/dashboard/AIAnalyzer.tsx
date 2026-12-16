@@ -245,7 +245,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
           // Follow the typewriter only if the user has not scrolled away from the bottom.
           // This keeps scroll handling lightweight and avoids fighting touch scrolling.
           scrollToBottom();
-          if (isTypingComplete) {
+          if (charIndexRef.current >= fullAnalysis.length) {
             completionScrollDoneRef.current = true;
             setIsTypingComplete(true);
           }
