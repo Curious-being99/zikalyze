@@ -136,7 +136,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const hasRealOnChain = !!onChainData && !['derived-deterministic', 'derived', 'unavailable'].includes(onChainData.source);
   const latestCandle = chartTrendData?.candles[chartTrendData.candles.length - 1];
   const hasFreshOHLC = !!chartTrendData?.isLive && chartTrendData.candles.length >= 50 &&
-    !!latestCandle && Date.now() - latestCandle.timestamp <= 2 * 60 * 60 * 1000;
+    !!latestCandle && Date.now() - latestCandle.timestamp >= 0 && Date.now() - latestCandle.timestamp <= 2 * 60 * 60 * 1000;
   const hasRealChartData = hasFreshOHLC;
   const hasRealMultiTfData = !!multiTimeframeData && [multiTimeframeData['15m'], multiTimeframeData['1h'], multiTimeframeData['4h'], multiTimeframeData['1d']].every(frame => frame?.isLive === true);
   
@@ -190,7 +190,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const candleHigh = hasFreshOHLC ? Math.max(...chartTrendData!.candles.slice(-50).map(c => c.high)) : 0;
   const candleLow = hasFreshOHLC ? Math.min(...chartTrendData!.candles.slice(-50).map(c => c.low)) : 0;
   const range = hasFreshOHLC ? candleHigh - candleLow : 0;
-  const pricePosition = range > 0 ? ((price - candleLow) / range) * 100 : 50;
+  const pricePosition = range > 0 ? ((price - candleLow) / range) * 100 : Number.NaN;
 
   // Get sentiment values
   const fearGreed = sentimentData?.fearGreed?.value;
@@ -208,7 +208,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   });
 
   // Top-down multi-timeframe analysis — now with REAL chart data AND multi-TF
-  const topDownAnalysis = hasFreshOHLC ? performTopDownAnalysis(price, candleHigh, candleLow, change, chartTrendData, multiTimeframeData) : null;
+  const topDownAnalysis = performTopDownAnalysis(price, candleHigh, candleLow, change, chartTrendData, multiTimeframeData);
   
   // Log chart data usage for debugging
   if (chartTrendData?.isLive) {
@@ -264,9 +264,9 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   if (!hasFreshOHLC || !topDownAnalysis) {
     bias = 'NEUTRAL';
     confidence = 0;
-  } else if (topDownAnalysis.tradeableDirection === 'LONG') {
+  } else if (hasFreshOHLC && topDownAnalysis.tradeableDirection === 'LONG') {
     bias = 'LONG';
-  } else if (topDownAnalysis.tradeableDirection === 'SHORT') {
+  } else if (hasFreshOHLC && topDownAnalysis.tradeableDirection === 'SHORT') {
     bias = 'SHORT';
   } else {
     bias = 'NEUTRAL';
