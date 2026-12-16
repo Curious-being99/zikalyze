@@ -58,7 +58,16 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager --install 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+          # sdkmanager exits successfully after accepting licences and closes stdin.
+          # `yes` then gets SIGPIPE (141); pipefail must not turn that into a false failure.
+          set +o pipefail
           yes | sdkmanager --licenses >/dev/null
+          sdk_status=${PIPESTATUS[1]}
+          set -o pipefail
+          if [ "$sdk_status" -ne 0 ]; then
+            echo "sdkmanager --licenses failed with exit code $sdk_status" >&2
+            exit "$sdk_status"
+          fi
       
       - name: Install dependencies
         run: npm ci
