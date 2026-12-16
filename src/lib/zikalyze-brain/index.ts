@@ -117,8 +117,8 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
     crypto,
     price,
     change,
-    high24h = price * 1.02,
-    low24h = price * 0.98,
+    high24h = price,
+    low24h = price,
     volume = 0,
     language = 'en',
     isLiveData = false,
@@ -139,7 +139,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const hasRealMultiTfData = !!multiTimeframeData && (multiTimeframeData['1h'] !== null || multiTimeframeData['4h'] !== null);
   
   const onChainMetrics: OnChainMetrics = onChainData || estimateOnChainMetrics(crypto, price, change);
-  const etfFlowData: ETFFlowData | null = estimateETFFlowData(price, change, crypto);
+  const etfFlowData: ETFFlowData | null = null; // No verified ETF-flow provider is connected.
   
   // Log data sources for debugging - helps identify when using derived vs real data
   console.log(`[AI Brain] Data sources — On-chain: ${hasRealOnChain ? onChainData?.source : 'DERIVED'}, Chart: ${hasRealChartData ? 'REAL' : 'DERIVED'}, Multi-TF: ${hasRealMultiTfData ? 'REAL' : 'DERIVED'}, Live price: ${isLiveData}`);
@@ -450,7 +450,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const timingBonus = precisionEntry.timing === 'NOW' ? 6 : precisionEntry.timing === 'WAIT_PULLBACK' ? 3 : 0;
   const biasBonus = bias !== 'NEUTRAL' ? 4 : 0;
   const volumeBonus = volumeSpike.isSpike && volumeSpike.magnitude === 'HIGH' ? 3 : volumeSpike.isSpike ? 1 : 0;
-  const successProb = Math.min(72, 38 + confluenceBonus + timingBonus + biasBonus + volumeBonus);
+  const successProb = 0; // No statistically validated win-probability model is connected.
   const probBar = createBar(successProb, 100, '▓', '░', 12);
   
   // Qualitative description based on probability tier (more measured language)
@@ -788,13 +788,13 @@ ${volumeSpike.isSpike ? `📊 VOLUME SPIKE: +${volumeSpike.percentageAboveAvg.to
    └─ Source: Alternative.me (24h)
 🐋 Whale Activity: ${getWhaleVisual(onChainMetrics.whaleActivity.netFlow, onChainMetrics.whaleActivity.buying, onChainMetrics.whaleActivity.selling)}
    └─ Tracks large investor movements (whales = holders of >$1M)
-   └─ Net: ${onChainMetrics.whaleActivity.netFlow} ${onChainMetrics.whaleActivity.source === 'whale-alert' ? '[Live from Whale-Alert API]' : onChainMetrics.whaleActivity.source === 'blockchain-api' ? '[Live on-chain data]' : '[Estimated from price momentum]'}
+   └─ Net: ${hasRealOnChain ? onChainMetrics.whaleActivity.netFlow : 'UNAVAILABLE'} — no verified whale-flow provider connected
 🔗 Exchange Flow: ${onChainMetrics.exchangeNetFlow.trend} (${onChainMetrics.exchangeNetFlow.magnitude})
    └─ Shows if coins moving to exchanges (selling pressure) or wallets (holding)
-   └─ ${hasRealOnChain ? 'Source: CryptoQuant (rolling 24h)' : 'Estimated from market momentum'}
+   └─ ${hasRealOnChain ? 'Verified source: ' + onChainMetrics.source : 'On-chain data unavailable — no verified chain indexer connected'}
 💼 Institutional: ${etfFlowData ? etfFlowData.institutionalSentiment : 'N/A (no ETF for this asset)'}
    └─ Big money funds (banks, hedge funds) buying or selling activity
-   └─ ${etfFlowData ? (etfFlowData.source === 'coinglass' ? 'Source: CoinGlass ETF data' : 'Estimated from price momentum') : 'ETFs only available for BTC/ETH'}
+   └─ ETF flow data unavailable — no verified provider connected
 ${macroSection ? `\n━━━ ⚡ MACRO CATALYST (Big Picture Events) ━━━━━━━━━━━\n\n${macroSection}\n` : ''}
 ━━━ 🔭 MULTI-TIMEFRAME ANALYSIS (Trend Alignment) ━━━━━━
 
@@ -821,7 +821,7 @@ ${bias === 'SHORT' ? `🎯 Target: $${(low24h - range * 0.1).toFixed(decimals)} 
 ✗ Invalid: ${precisionEntry.invalidation}
 ${bias === 'SHORT' ? `📈 If invalidated: Flip long above $${(high24h + range * 0.15).toFixed(decimals)}` : bias === 'LONG' ? `📉 If invalidated: Flip short below $${(low24h - range * 0.15).toFixed(decimals)}` : ''}
 
-📊 Estimated Quality: [${probBar}] ${successProb}%
+📊 Win probability: Unavailable — no calibrated out-of-sample model
    └─ ${probDescription} (based on confluence, not validated backtesting)
    └─ Note: Higher quality = better chance of profitable trade
 
