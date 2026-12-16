@@ -5,7 +5,6 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
 import { safeFetch } from '@/lib/fetchWithRetry';
 
 export interface CandleData {
@@ -205,30 +204,6 @@ export function useChartTrendData(symbol: string): ChartTrendData | null {
   const [isLoading, setIsLoading] = useState(true);
   const mountedRef = useRef(true);
   const refreshIntervalRef = useRef<number | null>(null);
-  
-  // Fetch from Edge Function (PRIMARY - bypasses CORS, uses Binance/Bybit/OKX)
-  const fetchFromEdgeFunction = useCallback(async (): Promise<CandleData[] | null> => {
-    try {
-      const { data, error } = await supabase.functions.invoke('crypto-candles', {
-        body: { symbol, interval: '1h', limit: 24 }
-      });
-      
-      if (error) {
-        console.log(`[ChartTrend] Edge function error for ${symbol}:`, error);
-        return null;
-      }
-      
-      if (data?.candles && Array.isArray(data.candles) && data.candles.length >= 5) {
-        console.log(`[ChartTrend] ${symbol} loaded from ${data.source}: ${data.candles.length} candles`);
-        return data.candles;
-      }
-      
-      return null;
-    } catch (e) {
-      console.log(`[ChartTrend] Edge function failed for ${symbol}:`, e);
-      return null;
-    }
-  }, [symbol]);
   
   // Fetch from CryptoCompare (RELIABLE - proper OHLCV data, no CORS issues)
   const fetchFromCryptoCompare = useCallback(async (): Promise<CandleData[] | null> => {
