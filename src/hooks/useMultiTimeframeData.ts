@@ -244,25 +244,27 @@ const findSupportResistance = (candles: CandleData[]): { support: number; resist
   };
 };
 
-// Group hourly candles into 4h
+// Aggregate only complete UTC-aligned four-hour buckets.
 const groupInto4hCandles = (hourlyCandles: CandleData[]): CandleData[] => {
-  const grouped: CandleData[] = [];
-  
-  for (let i = 0; i < hourlyCandles.length; i += 4) {
-    const chunk = hourlyCandles.slice(i, i + 4);
-    if (chunk.length === 0) continue;
-    
-    grouped.push({
-      timestamp: chunk[0].timestamp,
-      open: chunk[0].open,
-      high: Math.max(...chunk.map(c => c.high)),
-      low: Math.min(...chunk.map(c => c.low)),
-      close: chunk[chunk.length - 1].close,
-      volume: chunk.reduce((sum, c) => sum + c.volume, 0),
-    });
+  const buckets = new Map<number, CandleData[]>();
+  const bucketMs = 4 * 60 * 60 * 1000;
+  for (const candle of hourlyCandles) {
+    const bucket = Math.floor(candle.timestamp / bucketMs) * bucketMs;
+    const items = buckets.get(bucket) ?? [];
+    items.push(candle);
+    buckets.set(bucket, items);
   }
-  
-  return grouped;
+  return [...buckets.entries()]
+    .filter(([, items]) => items.length === 4)
+    .sort(([a], [b]) => a - b)
+    .map(([timestamp, items]) => ({
+      timestamp,
+      open: items[0].open,
+      high: Math.max(...items.map(c => c.high)),
+      low: Math.min(...items.map(c => c.low)),
+      close: items[items.length - 1].close,
+      volume: items.reduce((sum, c) => sum + c.volume, 0),
+    }));
 };
 
 export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
@@ -328,22 +330,28 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
     }
   }, []);
 
-  // Group candles by period
+  // Aggregate only complete UTC-aligned 15-minute buckets. Grouping by array
+  // position can silently create candles that straddle real market intervals.
   const groupCandles = (candles: CandleData[], periodSize: number): CandleData[] => {
-    const grouped: CandleData[] = [];
-    for (let i = 0; i < candles.length; i += periodSize) {
-      const chunk = candles.slice(i, i + periodSize);
-      if (chunk.length === 0) continue;
-      grouped.push({
-        timestamp: chunk[0].timestamp,
-        open: chunk[0].open,
-        high: Math.max(...chunk.map(c => c.high)),
-        low: Math.min(...chunk.map(c => c.low)),
-        close: chunk[chunk.length - 1].close,
-        volume: chunk.reduce((sum, c) => sum + c.volume, 0),
-      });
+    const buckets = new Map<number, CandleData[]>();
+    const bucketMs = periodSize * 60 * 1000;
+    for (const candle of candles) {
+      const bucket = Math.floor(candle.timestamp / bucketMs) * bucketMs;
+      const items = buckets.get(bucket) ?? [];
+      items.push(candle);
+      buckets.set(bucket, items);
     }
-    return grouped;
+    return [...buckets.entries()]
+      .filter(([, items]) => items.length === periodSize)
+      .sort(([a], [b]) => a - b)
+      .map(([timestamp, items]) => ({
+        timestamp,
+        open: items[0].open,
+        high: Math.max(...items.map(c => c.high)),
+        low: Math.min(...items.map(c => c.low)),
+        close: items[items.length - 1].close,
+        volume: items.reduce((sum, c) => sum + c.volume, 0),
+      }));
   };
 
   // Main fetch function with fallback chain
