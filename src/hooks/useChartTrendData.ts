@@ -242,19 +242,11 @@ export function useChartTrendData(symbol: string): ChartTrendData | null {
     let candles: CandleData[] | null = null;
     let source = 'unknown';
     
-    // 1. Try Edge Function first (bypasses CORS, uses Binance/Bybit/OKX)
-    candles = await fetchFromEdgeFunction();
+    // Fetch real OHLCV from CryptoCompare; no serverless/Supabase dependency.
+    candles = await fetchFromCryptoCompare();
     if (candles && candles.length >= 5) {
-      source = 'Server 24h';
-    }
-    
-    // 2. Fallback to CryptoCompare (reliable OHLCV data)
-    if (!candles || candles.length < 5) {
-      candles = await fetchFromCryptoCompare();
-      if (candles && candles.length >= 5) {
-        source = 'CryptoCompare';
-        console.log(`[ChartTrend] ${symbol} loaded from CryptoCompare fallback: ${candles.length} candles`);
-      }
+      source = 'CryptoCompare';
+      console.log(`[ChartTrend] ${symbol} loaded from CryptoCompare: ${candles.length} candles`);
     }
     
     // 3. No data available
@@ -288,7 +280,7 @@ export function useChartTrendData(symbol: string): ChartTrendData | null {
     });
     
     setIsLoading(false);
-  }, [symbol, fetchFromEdgeFunction, fetchFromCryptoCompare]);
+  }, [symbol, fetchFromCryptoCompare]);
   
   useEffect(() => {
     mountedRef.current = true;
