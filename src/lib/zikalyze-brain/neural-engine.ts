@@ -102,6 +102,8 @@ export interface PredictionRecord {
   priceAfter?: number;
   outcome?: 'CORRECT' | 'INCORRECT' | 'PENDING';
   returnPercent?: number;
+  marketKey?: string;
+  horizonMs?: number;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -421,15 +423,32 @@ export class ZikalyzeNeuralNetwork {
     features: number[],
     prediction: 'LONG' | 'SHORT' | 'NEUTRAL',
     confidence: number,
-    priceAtPrediction: number
+    priceAtPrediction: number,
+    marketKey: string = 'default',
+    horizonMs: number = 4 * 60 * 60 * 1000
   ): void {
+    if (!Number.isFinite(priceAtPrediction) || priceAtPrediction <= 0 ||
+        !features.length || features.some(value => !Number.isFinite(value)) ||
+        !Number.isFinite(horizonMs) || horizonMs <= 0) return;
+
+    const now = Date.now();
+    // Resolve the prior sample at its own forward horizon before adding another.
+    this.validatePendingPredictions(marketKey, priceAtPrediction, now);
+    const hasRecentPending = this.predictionHistory.some(record =>
+      record.marketKey === marketKey && record.outcome === 'PENDING' &&
+      now - record.timestamp < (record.horizonMs ?? horizonMs)
+    );
+    if (hasRecentPending) return;
+
     const record: PredictionRecord = {
-      timestamp: Date.now(),
-      features,
+      timestamp: now,
+      features: features.slice(0, FEATURE_VECTOR_SIZE),
       prediction,
       confidence,
       priceAtPrediction,
-      outcome: 'PENDING'
+      outcome: 'PENDING',
+      marketKey,
+      horizonMs
     };
 
     this.predictionHistory.push(record);
@@ -440,6 +459,25 @@ export class ZikalyzeNeuralNetwork {
     }
 
     this.saveHistory();
+  }
+
+  /**
+   * Resolve due samples for one asset using a later observed market price.
+   * Only a subsequent price observation creates a training label.
+   */
+  validatePendingPredictions(marketKey: string, actualPrice: number, now: number = Date.now()): number {
+    if (!Number.isFinite(actualPrice) || actualPrice <= 0) return 0;
+    const due = this.predictionHistory.filter(record =>
+      record.marketKey === marketKey &&
+      record.outcome === 'PENDING' &&
+      now >= record.timestamp + (record.horizonMs ?? 4 * 60 * 60 * 1000)
+    );
+    let resolved = 0;
+    for (const record of due) {
+      this.validatePrediction(record.timestamp, actualPrice);
+      resolved++;
+    }
+    return resolved;
   }
 
   /**
@@ -468,7 +506,7 @@ export class ZikalyzeNeuralNetwork {
   /**
    * Get training statistics
    */
-  getStats(): {
+  getStats(marketKey?: string): {
     epochs: number;
     lastLoss: number;
     totalPredictions: number;
@@ -476,14 +514,15 @@ export class ZikalyzeNeuralNetwork {
     validatedPredictions: number;
     accuracy: number;
   } {
-    const validated = this.predictionHistory.filter(r => r.outcome !== 'PENDING');
+    const history = marketKey ? this.predictionHistory.filter(r => r.marketKey === marketKey) : this.predictionHistory;
+    const validated = history.filter(r => r.outcome !== 'PENDING');
     const correct = validated.filter(r => r.outcome === 'CORRECT').length;
 
     return {
       epochs: this.weights.trainingEpochs,
       lastLoss: this.weights.lastTrainingLoss,
-      totalPredictions: this.predictionHistory.length,
-      pendingPredictions: this.predictionHistory.filter(r => r.outcome === 'PENDING').length,
+      totalPredictions: history.length,
+      pendingPredictions: history.filter(r => r.outcome === 'PENDING').length,
       validatedPredictions: validated.length,
       accuracy: validated.length > 0 ? (correct / validated.length) * 100 : 0
     };
@@ -1170,11 +1209,22 @@ export class HybridConfirmationSystem {
   getConfirmation(
     algorithmResult: { bias: 'LONG' | 'SHORT' | 'NEUTRAL'; confidence: number },
     features: number[],
-    newsTexts?: string[]
+    newsTexts?: string[],
+    marketKey: string = 'default',
+    recordTrainingSample: boolean = false
   ): HybridConfirmationResult {
+    // Collect at most one forward-labelled sample per asset per horizon.
+    // A later market price, never a user rating or model confidence, supplies the label.
+    if (recordTrainingSample && features[0] > 0) {
+      this.neuralEngine.neuralNetwork.recordPrediction(
+        features, algorithmResult.bias, algorithmResult.confidence, features[0],
+        marketKey, 4 * 60 * 60 * 1000
+      );
+    }
+
     // Never treat randomly initialized weights as a trained market model.
     // Require a meaningful number of independently validated outcomes first.
-    const trainingStats = this.neuralEngine.neuralNetwork.getStats();
+    const trainingStats = this.neuralEngine.neuralNetwork.getStats(marketKey);
     const MIN_VALIDATED_OUTCOMES = 100;
     if (trainingStats.validatedPredictions < MIN_VALIDATED_OUTCOMES) {
       return {
