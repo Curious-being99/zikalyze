@@ -287,7 +287,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   confidence = Math.max(35, Math.min(78, confidence));
 
   // Market structure
-  const structure = analyzeMarketStructure(price, high24h, low24h, change);
+  const structure = analyzeMarketStructure(price, high24h, low24h, change, chartTrendData?.candles || []);
 
   // Generate TIGHT precision entry zones
   const precisionEntry = generatePrecisionEntry(
@@ -296,7 +296,8 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
     low24h,
     change,
     bias,
-    volumeSpike.isSpike ? 'HIGH' : 'MODERATE'
+    volumeSpike.isSpike ? 'HIGH' : 'MODERATE',
+    chartTrendData?.candles || []
   );
   
   // Create tighter zone with PROPER range (never same value)
