@@ -178,8 +178,15 @@ const Dashboard = () => {
 
           {/* AI Analyzer — original position directly beneath the timeframe selector */}
           <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.2s' } : undefined}>
-            <ErrorBoundary componentName="AI Analyzer" fallback={<ChartErrorFallback />}>
-              <Suspense fallback={<ChartSkeleton />}>
+            <ErrorBoundary componentName="AI Analyzer" showRetry>
+              <Suspense fallback={(
+                <div className="rounded-2xl border border-border bg-card p-5 space-y-3" aria-live="polite">
+                  <div className="flex items-center gap-2 text-sm font-semibold"><span className="h-2 w-2 rounded-full bg-primary animate-pulse" /> Zikalyze AI</div>
+                  <div className="h-10 w-full rounded-lg bg-secondary animate-pulse" />
+                  <div className="h-24 w-full rounded-lg bg-secondary/70 animate-pulse" />
+                  <Button disabled className="w-full h-11">Loading AI Analyzer…</Button>
+                </div>
+              )}>
                 <AIAnalyzer
                   crypto={selectedCrypto}
                   price={selected.price}
