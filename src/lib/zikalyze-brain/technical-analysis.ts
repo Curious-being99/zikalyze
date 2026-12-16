@@ -1121,29 +1121,43 @@ export function performTopDownAnalysis(
     attentionVector = [];
   }
   
+  // A genuine multi-timeframe verdict requires live data for every timeframe
+  // used in the vote. Never relabel a 24h chart as weekly/4h/15m evidence.
+  const requiredFrames = multiTfData
+    ? [multiTfData['15m'], multiTfData['1h'], multiTfData['4h'], multiTfData['1d']]
+    : [];
+  const hasCompleteLiveFrames = requiredFrames.length === 4 && requiredFrames.every(frame => frame?.isLive === true);
+  if (!hasCompleteLiveFrames) {
+    const unavailable = (timeframe: string, weight: number): TimeframeBias => ({
+      timeframe, trend: 'NEUTRAL', strength: 0, keyLevel: price, structure: 'RANGE', weight
+    });
+    return {
+      weekly: unavailable('WEEKLY', 5),
+      daily: unavailable('DAILY', 4),
+      h4: unavailable('4H', 3),
+      h1: unavailable('1H', 2),
+      m15: unavailable('15M', 1),
+      overallBias: 'NEUTRAL',
+      confluenceScore: 0,
+      tradeableDirection: 'NO_TRADE',
+      reasoning: ['WAIT — complete live 15m, 1h, 4h and 1d candle data is required for a multi-timeframe verdict.'],
+      attentionHeatmap: [],
+      attentionVector: []
+    };
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
   // 📊 USE MULTI-TIMEFRAME DATA when available — Most accurate analysis
   // ═══════════════════════════════════════════════════════════════════════════
   
-  if (multiTfData && multiTfData['1h']) {
+  if (hasCompleteLiveFrames && multiTfData) {
     console.log(`[TopDown] Using REAL multi-timeframe data: 15m=${multiTfData['15m']?.trend || 'N/A'}, 1h=${multiTfData['1h']?.trend || 'N/A'}, 4h=${multiTfData['4h']?.trend || 'N/A'}, 1d=${multiTfData['1d']?.trend || 'N/A'}`);
     
     // Build timeframes from REAL data
-    const weekly: TimeframeBias = multiTfData['1d'] ? {
-      timeframe: 'WEEKLY',
-      trend: multiTfData['1d'].trend,
-      strength: multiTfData['1d'].trendStrength * 0.9,
-      keyLevel: multiTfData['1d'].support,
-      structure: multiTfData['1d'].higherHighs && multiTfData['1d'].higherLows ? 'UPTREND' :
-                 multiTfData['1d'].lowerHighs && multiTfData['1d'].lowerLows ? 'DOWNTREND' : 'RANGE',
-      weight: 5
-    } : {
-      timeframe: 'WEEKLY',
-      trend: 'NEUTRAL',
-      strength: 50,
-      keyLevel: low24h,
-      structure: 'RANGE',
-      weight: 5
+    // Weekly candles are not supplied by the current data adapter.
+    const weekly: TimeframeBias = {
+      timeframe: 'WEEKLY', trend: 'NEUTRAL', strength: 0,
+      keyLevel: price, structure: 'RANGE', weight: 0
     };
     
     const daily: TimeframeBias = multiTfData['1d'] ? {
@@ -1157,7 +1171,7 @@ export function performTopDownAnalysis(
     } : {
       timeframe: 'DAILY',
       trend: 'NEUTRAL',
-      strength: 50,
+      strength: 0,
       keyLevel: price,
       structure: 'RANGE',
       weight: 4
@@ -1215,7 +1229,7 @@ export function performTopDownAnalysis(
     };
     
     // Calculate confluence from REAL multi-TF data
-    const allTimeframes = [weekly, daily, h4, h1, m15];
+    const allTimeframes = [daily, h4, h1, m15];
     const totalWeight = allTimeframes.reduce((sum, tf) => sum + tf.weight, 0);
     
     let bullishWeight = 0;
@@ -1236,14 +1250,14 @@ export function performTopDownAnalysis(
     const bearishTFs = allTimeframes.filter(tf => tf.trend === 'BEARISH').length;
     const maxAlignedTFs = Math.max(bullishTFs, bearishTFs);
     
-    // Alignment-based confluence: 5/5 = 100%, 4/5 = 85-95%, 3/5 = 65-80%
+    // Alignment is measured across the four live timeframes only.
     // Uses weighted strength for fine-tuning when partial alignment
     let confluenceScore: number;
-    if (maxAlignedTFs === 5) {
+    if (maxAlignedTFs === 4) {
       // All 5 timeframes aligned = 100% confluence
       confluenceScore = 100;
-    } else if (maxAlignedTFs === 4) {
-      // 4/5 aligned = 85-95% based on strength
+    } else if (maxAlignedTFs === 2) {
+      // 3/4 live aligned = 85-95% based on strength
       confluenceScore = 85 + Math.round((dominantWeight / totalWeight) * 10);
     } else if (maxAlignedTFs === 3) {
       // 3/5 aligned = 65-80% based on strength
@@ -1253,8 +1267,8 @@ export function performTopDownAnalysis(
       confluenceScore = Math.round((dominantWeight / totalWeight) * 100);
     }
     
-    const htfBullish = (weekly.trend === 'BULLISH' || daily.trend === 'BULLISH') && h4.trend !== 'BEARISH';
-    const htfBearish = (weekly.trend === 'BEARISH' || daily.trend === 'BEARISH') && h4.trend !== 'BULLISH';
+    const htfBullish = daily.trend === 'BULLISH' && h4.trend !== 'BEARISH';
+    const htfBearish = daily.trend === 'BEARISH' && h4.trend !== 'BULLISH';
     
     let overallBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
     let tradeableDirection: 'LONG' | 'SHORT' | 'NO_TRADE';
@@ -1263,7 +1277,7 @@ export function performTopDownAnalysis(
     if (multiTfData.confluence.alignedTimeframes >= 3) {
       overallBias = multiTfData.confluence.overallBias;
       tradeableDirection = overallBias === 'BULLISH' ? 'LONG' : overallBias === 'BEARISH' ? 'SHORT' : 'NO_TRADE';
-      reasoning.push(`🎯 ${multiTfData.confluence.alignedTimeframes}/4 TFs ALIGNED — ${multiTfData.confluence.recommendation}`);
+      reasoning.push(`🎯 ${multiTfData.confluence.alignedTimeframes}/4 live TFs aligned — ${multiTfData.confluence.recommendation}`);
     } else if (htfBullish && bullishTFs >= 3) {
       overallBias = 'BULLISH';
       tradeableDirection = 'LONG';
@@ -1290,7 +1304,7 @@ export function performTopDownAnalysis(
     
     // Only use multiTfData.confluence.strength if it doesn't incorrectly boost to 100%
     // The 100% should only be reached when all 5 timeframes are aligned
-    const finalConfluenceScore = maxAlignedTFs === 5 
+    const finalConfluenceScore = maxAlignedTFs === 4 
       ? 100 
       : Math.min(99, Math.max(confluenceScore, multiTfData.confluence.strength));
     
@@ -1485,7 +1499,7 @@ export function performTopDownAnalysis(
     // All 5 timeframes aligned = 100% confluence
     confluenceScore = 100;
   } else if (maxAlignedTFs === 4) {
-    // 4/5 aligned = 85-95% based on strength
+    // 3/4 live aligned = 85-95% based on strength
     confluenceScore = 85 + Math.round((dominantWeight / totalWeight) * 10);
   } else if (maxAlignedTFs === 3) {
     // 3/5 aligned = 65-80% based on strength
