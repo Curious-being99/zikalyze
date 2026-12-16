@@ -368,8 +368,8 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     }
 
     const priceAgeMs = Date.now() - liveData.lastUpdated;
-    if (!liveData.priceIsLive || !Number.isFinite(liveData.price) || liveData.price <= 0 || priceAgeMs > 15000) {
-      toast.error("Fresh exchange price data is unavailable. Analysis is paused to prevent misleading results.");
+    if (!liveData.priceIsLive || !Number.isFinite(liveData.price) || liveData.price <= 0 || priceAgeMs > 45000) {
+      toast.error("Fresh verified market price data is unavailable. Analysis is paused to prevent misleading results.");
       return;
     }
 
