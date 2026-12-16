@@ -110,17 +110,17 @@ const classifyHeadline = title => {
   return bullish > bearish ? "bullish" : bearish > bullish ? "bearish" : "neutral";
 };
 const parseRss = (xml, source, platform, symbol) => {
-  const blocks = [...xml.matchAll(/<(item|entry)(?:\\s[^>]*)?>([\\s\\S]*?)<\\/\\1>/gi)];
+  const blocks = [...xml.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi)];
   return blocks.map((match, index) => {
     const body = match[2];
     const title = tagValue(body, ["title"]);
-    const linkTag = body.match(/<link\\b[^>]*href=["']([^"']+)["'][^>]*\\/?\s*>/i);
+    const linkTag = body.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?\s*>/i);
     const link = linkTag?.[1] || tagValue(body, ["link"]);
     const date = tagValue(body, ["pubDate","published","updated","dc:date"]);
     const publishedAt = date && Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : null;
     return { id: source + ":" + (link || index), source, platform, title, url:link,
       publishedAt, sentiment:classifyHeadline(title), symbol };
-  }).filter(item => item.title && /^https?:\\/\\//i.test(item.url));
+  }).filter(item => item.title && /^https?:\/\//i.test(item.url));
 };
 async function fetchRssFeed(feed, symbol) {
   const url = feed.platform === "reddit"
@@ -130,7 +130,28 @@ async function fetchRssFeed(feed, symbol) {
   if (!response.ok) throw new Error(feed.source + " HTTP " + response.status);
   const xml = await response.text();
   const parsed = parseRss(xml,feed.source,feed.platform,symbol);
-  return parsed.filter(item => feed.platform === "reddit" || new RegExp("(^|[^A-Z0-9])" + symbol.replace(/[.*+?^${}()|[\\]\\\\]/g,"\\const server = http.createServer(async (req,res) => {") + "([^A-Z0-9]|$)","i").test(item.title) ||
+  const aliases = {BTC:["bitcoin"],ETH:["ethereum","ether"],KAS:["kaspa"],BNB:["binance coin"],SOL:["solana"],XRP:["ripple"],DOGE:["dogecoin"],ADA:["cardano"]};
+  return parsed.filter(item => {
+    if (feed.platform === "reddit") return true;
+    const title = item.title.toLowerCase();
+    return title.includes(symbol.toLowerCase()) || (aliases[symbol] || []).some(alias=>title.includes(alias));
+  });
+}
+async function getSocialRss(symbol) {
+  const cached = rssCache.get(symbol);
+  if (cached && Date.now()-cached.time<RSS_TTL_MS) return cached.data;
+  const feeds = [...RSS_FEEDS,{source:"Reddit Search RSS",platform:"reddit"}];
+  const results = await Promise.allSettled(feeds.map(feed=>fetchRssFeed(feed,symbol)));
+  const items = results.flatMap(result=>result.status==="fulfilled"?result.value:[])
+    .sort((a,b)=>(Date.parse(b.publishedAt||"")||0)-(Date.parse(a.publishedAt||"")||0))
+    .filter((item,index,all)=>all.findIndex(other=>other.url===item.url)===index).slice(0,40);
+  const errors = results.flatMap((result,index)=>result.status==="rejected"?[feeds[index].source+": "+String(result.reason?.message||"feed unavailable")]:[]);
+  const data = {symbol,items,sources:results.flatMap((result,index)=>result.status==="fulfilled"&&result.value.length?[feeds[index].source]:[]),errors,fetchedAt:new Date().toISOString()};
+  rssCache.set(symbol,{time:Date.now(),data});
+  return data;
+}
+
+const server = http.createServer(async (req,res) => {") + "([^A-Z0-9]|$)","i").test(item.title) ||
     (symbol === "BTC" && /bitcoin/i.test(item.title)) ||
     (symbol === "ETH" && /ethereum|ether/i.test(item.title)) ||
     (symbol === "KAS" && /kaspa/i.test(item.title)));
