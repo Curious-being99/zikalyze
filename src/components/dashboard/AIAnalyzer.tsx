@@ -47,7 +47,7 @@ interface AIAnalyzerProps {
   isLive?: boolean;
 }
 
-const CHAT_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/crypto-analyze`;
+const AI_API_URL = `${(import.meta.env.VITE_AI_API_URL || "").replace(/\/$/, "")}/api/ai/analyze`;
 const CHARS_PER_FRAME = 12; // Much faster rendering
 const FRAME_INTERVAL = 8; // 120fps smooth
 const STREAMING_INTERVAL = 2000; // Re-process every 2 seconds when streaming
@@ -362,9 +362,15 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
   }, [chartTrendData, analyzeWithUltra, streamUpdateCount]);
 
   const runAnalysis = useCallback(async () => {
-    // Check rate limit for guest users
     if (!canAnalyze) {
       openRateLimitModal();
+      return;
+    }
+
+    // Never send placeholder, cached or synthetic prices to the AI.
+    const priceAgeMs = Date.now() - liveData.lastUpdated;
+    if (!liveData.priceIsLive || !Number.isFinite(liveData.price) || liveData.price <= 0 || priceAgeMs > 15000) {
+      toast.error("Fresh exchange price data is unavailable. Analysis is paused to prevent misleading results.");
       return;
     }
 
@@ -372,6 +378,7 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     setHasAnalyzed(false);
     setDisplayedText("");
     setFullAnalysis("");
+    setAnalysisResult(null);
     setProcessingStep(0);
     setCurrentAnalysisId(null);
     setFeedbackSubmitted(false);
@@ -380,210 +387,76 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     const stepInterval = setInterval(() => {
       setProcessingStep(prev => prev < processingSteps.length - 1 ? prev + 1 : prev);
     }, 600);
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
     try {
-      // 🧠 CLIENT-SIDE ANALYSIS — Using real-time WebSocket price data
-      const analysisPrice = currentPrice;
-      const analysisChange = currentChange;
-      const analysisHigh = currentHigh;
-      const analysisLow = currentLow;
-      const analysisVolume = currentVolume;
-      
-      // Log data source for debugging
-      console.log(`[AI Analysis] Using ${liveData.priceIsLive ? 'REAL-TIME WEBSOCKET' : 'CACHED'} data:`, {
-        price: analysisPrice,
-        change: analysisChange,
-        high: analysisHigh,
-        low: analysisLow,
-        volume: analysisVolume,
-        dataAge: `${dataAgeMs}ms`,
-        source: liveData.dataSourcesSummary,
-        chartAPI: chartAPI.isLive ? `${chartAPI.source} (RSI: ${chartAPI.indicators?.rsi?.toFixed(1)}, Trend: ${chartAPI.analysis?.trend})` : 'loading'
-      });
+      const timeframeData = multiTfData && !multiTfData.isLoading ? {
+        "15m": multiTfData["15m"] || null,
+        "1h": multiTfData["1h"] || null,
+        "4h": multiTfData["4h"] || null,
+        "1d": multiTfData["1d"] || null,
+      } : {};
 
-      // Use real-time on-chain data from useOnChainData hook (more comprehensive)
-      const adaptedOnChainData = onChainMetrics ? {
-        exchangeNetFlow: onChainMetrics.exchangeNetFlow,
-        whaleActivity: {
-          buying: onChainMetrics.whaleActivity.buying,
-          selling: onChainMetrics.whaleActivity.selling,
-          netFlow: onChainMetrics.whaleActivity.netFlow,
-          largeTxCount24h: onChainMetrics.whaleActivity.largeTxCount24h,
-          recentLargeTx: onChainMetrics.whaleActivity.recentLargeTx
-        },
-        longTermHolders: { 
-          accumulating: onChainMetrics.activeAddresses.trend === 'INCREASING', 
-          change7d: onChainMetrics.activeAddresses.change24h * 7, 
-          sentiment: onChainMetrics.activeAddresses.trend === 'INCREASING' ? 'BULLISH' : 'NEUTRAL' 
-        },
-        shortTermHolders: { 
-          behavior: onChainMetrics.whaleActivity.netFlow.includes('BUYING') ? 'ACCUMULATING' : 
-                    onChainMetrics.whaleActivity.netFlow.includes('SELLING') ? 'DISTRIBUTING' : 'NEUTRAL', 
-          profitLoss: analysisChange * 0.5 
-        },
-        activeAddresses: onChainMetrics.activeAddresses,
-        transactionVolume: onChainMetrics.transactionVolume,
-        mempoolData: { 
-          unconfirmedTxs: onChainMetrics.mempoolData.unconfirmedTxs, 
-          mempoolSize: onChainMetrics.mempoolData.unconfirmedTxs * 250,
-          avgFeeRate: onChainMetrics.mempoolData.avgFeeRate 
-        },
-        hashRate: onChainMetrics.hashRate,
-        blockHeight: onChainMetrics.blockHeight,
-        difficulty: onChainMetrics.difficulty,
-        source: onChainMetrics.source
-      } : liveData.onChain ? {
-        exchangeNetFlow: liveData.onChain.exchangeNetFlow,
-        whaleActivity: liveData.onChain.whaleActivity,
-        longTermHolders: { 
-          accumulating: liveData.onChain.activeAddresses.trend === 'INCREASING', 
-          change7d: liveData.onChain.activeAddresses.change24h * 7, 
-          sentiment: liveData.onChain.activeAddresses.trend === 'INCREASING' ? 'BULLISH' : 'NEUTRAL' 
-        },
-        shortTermHolders: { 
-          behavior: 'NEUTRAL', 
-          profitLoss: 0 
-        },
-        activeAddresses: liveData.onChain.activeAddresses,
-        transactionVolume: liveData.onChain.transactionVolume,
-        mempoolData: { 
-          unconfirmedTxs: liveData.onChain.mempoolData.unconfirmedTxs, 
-          mempoolSize: liveData.onChain.mempoolData.unconfirmedTxs * 250,
-          avgFeeRate: liveData.onChain.mempoolData.avgFeeRate 
-        },
-        source: 'live-market-data'
-      } : undefined;
+      const candles = chartTrendData?.isLive && Array.isArray(chartTrendData.candles)
+        ? chartTrendData.candles.slice(-100).map(c => ({
+            open: c.open, high: c.high, low: c.low, close: c.close,
+            volume: c.volume, time: c.timestamp
+          }))
+        : [];
 
-      // Adapt sentiment data format with real-time Fear & Greed
-      // Prioritize real-time Fear & Greed hook over liveData.sentiment
-      const adaptedSentimentData = {
-        fearGreed: { 
-          value: realTimeFearGreed.value, 
+      const market = {
+        price: liveData.price,
+        change24h: liveData.change24h,
+        high24h: liveData.high24h > 0 ? liveData.high24h : null,
+        low24h: liveData.low24h > 0 ? liveData.low24h : null,
+        volume24h: liveData.volume > 0 ? liveData.volume : null,
+        priceSource: liveData.dataSourcesSummary,
+        priceUpdatedAt: new Date(liveData.lastUpdated).toISOString(),
+        dataQuality: candles.length >= 5 ? "live_price_and_live_candles" : "live_price_candles_unavailable",
+        timeframes: timeframeData,
+        candles: candles.length ? { "1h": candles } : {},
+        fearGreed: realTimeFearGreed.isLive ? {
+          value: realTimeFearGreed.value,
           label: realTimeFearGreed.label,
-          previousValue: realTimeFearGreed.previousValue,
-          previousLabel: realTimeFearGreed.previousLabel,
-          trend: realTimeFearGreed.trend,
-          extremeLevel: realTimeFearGreed.extremeLevel,
-          aiWeight: realTimeFearGreed.aiWeight,
-          isLive: realTimeFearGreed.isLive,
-          timestamp: realTimeFearGreed.timestamp,
-          apiTimestamp: realTimeFearGreed.apiTimestamp,
-          dataAgeHours: realTimeFearGreed.dataAgeHours
-        },
-        social: liveData.sentiment?.sentimentScore !== undefined ? { 
-          overall: { score: liveData.sentiment.sentimentScore } 
-        } : undefined
+          source: realTimeFearGreed.source,
+          timestamp: new Date(realTimeFearGreed.apiTimestamp).toISOString()
+        } : null,
       };
-      
-      // Log Fear & Greed data for debugging
-      console.log(`[AI Analysis] Fear & Greed: ${realTimeFearGreed.value} (${realTimeFearGreed.label}) | Age: ${realTimeFearGreed.dataAgeHours.toFixed(1)}h | Trend: ${realTimeFearGreed.trend} | Live: ${realTimeFearGreed.isLive}`);
 
-      // Build multi-timeframe input
-      const adaptedMultiTfData: MultiTimeframeInput | undefined = multiTfData && !multiTfData.isLoading ? {
-        '15m': multiTfData['15m'] ? {
-          timeframe: '15m', trend: multiTfData['15m'].trend, trendStrength: multiTfData['15m'].trendStrength,
-          ema9: multiTfData['15m'].ema9, ema21: multiTfData['15m'].ema21, rsi: multiTfData['15m'].rsi,
-          support: multiTfData['15m'].support, resistance: multiTfData['15m'].resistance,
-          volumeTrend: multiTfData['15m'].volumeTrend, higherHighs: multiTfData['15m'].higherHighs,
-          higherLows: multiTfData['15m'].higherLows, lowerHighs: multiTfData['15m'].lowerHighs,
-          lowerLows: multiTfData['15m'].lowerLows, isLive: multiTfData['15m'].isLive
-        } : null,
-        '1h': multiTfData['1h'] ? {
-          timeframe: '1h', trend: multiTfData['1h'].trend, trendStrength: multiTfData['1h'].trendStrength,
-          ema9: multiTfData['1h'].ema9, ema21: multiTfData['1h'].ema21, rsi: multiTfData['1h'].rsi,
-          support: multiTfData['1h'].support, resistance: multiTfData['1h'].resistance,
-          volumeTrend: multiTfData['1h'].volumeTrend, higherHighs: multiTfData['1h'].higherHighs,
-          higherLows: multiTfData['1h'].higherLows, lowerHighs: multiTfData['1h'].lowerHighs,
-          lowerLows: multiTfData['1h'].lowerLows, isLive: multiTfData['1h'].isLive
-        } : null,
-        '4h': multiTfData['4h'] ? {
-          timeframe: '4h', trend: multiTfData['4h'].trend, trendStrength: multiTfData['4h'].trendStrength,
-          ema9: multiTfData['4h'].ema9, ema21: multiTfData['4h'].ema21, rsi: multiTfData['4h'].rsi,
-          support: multiTfData['4h'].support, resistance: multiTfData['4h'].resistance,
-          volumeTrend: multiTfData['4h'].volumeTrend, higherHighs: multiTfData['4h'].higherHighs,
-          higherLows: multiTfData['4h'].higherLows, lowerHighs: multiTfData['4h'].lowerHighs,
-          lowerLows: multiTfData['4h'].lowerLows, isLive: multiTfData['4h'].isLive
-        } : null,
-        '1d': multiTfData['1d'] ? {
-          timeframe: '1d', trend: multiTfData['1d'].trend, trendStrength: multiTfData['1d'].trendStrength,
-          ema9: multiTfData['1d'].ema9, ema21: multiTfData['1d'].ema21, rsi: multiTfData['1d'].rsi,
-          support: multiTfData['1d'].support, resistance: multiTfData['1d'].resistance,
-          volumeTrend: multiTfData['1d'].volumeTrend, higherHighs: multiTfData['1d'].higherHighs,
-          higherLows: multiTfData['1d'].higherLows, lowerHighs: multiTfData['1d'].lowerHighs,
-          lowerLows: multiTfData['1d'].lowerLows, isLive: multiTfData['1d'].isLive
-        } : null,
-        confluence: multiTfData.confluence
-      } : undefined;
-
-      // Run analysis entirely client-side with real-time data status
-      const result = runClientSideAnalysis({
-        crypto,
-        price: analysisPrice,
-        change: analysisChange,
-        high24h: analysisHigh,
-        low24h: analysisLow,
-        volume: analysisVolume,
-        marketCap,
-        language: currentLanguage,
-        isLiveData: isRealTimeData,
-        dataSource: actualDataSource,
-        onChainData: adaptedOnChainData,
-        sentimentData: adaptedSentimentData,
-        // Use enhanced Chart API data when available, fallback to hook data
-        chartTrendData: chartAPI.chartTrendInput || (chartTrendData ? {
-          candles: chartTrendData.candles, trend24h: chartTrendData.trend24h, trendStrength: chartTrendData.trendStrength,
-          higherHighs: chartTrendData.higherHighs, higherLows: chartTrendData.higherLows,
-          lowerHighs: chartTrendData.lowerHighs, lowerLows: chartTrendData.lowerLows,
-          ema9: chartTrendData.ema9, ema21: chartTrendData.ema21, rsi: chartTrendData.rsi,
-          volumeTrend: chartTrendData.volumeTrend, priceVelocity: chartTrendData.priceVelocity,
-          isLive: chartTrendData.isLive, source: chartTrendData.source
-        } : undefined),
-        // Use Chart API multi-TF when available, fallback to existing hook
-        multiTimeframeData: chartAPI.multiTimeframe || adaptedMultiTfData
+      const response = await fetch(AI_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: crypto, timeframe: "1h", market }),
+        signal: controller.signal,
       });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(typeof payload.error === "string" ? payload.error : `AI service failed (HTTP ${response.status})`);
+      }
+      if (typeof payload.analysis !== "string" || !payload.analysis.trim()) {
+        throw new Error("AI service returned an empty analysis");
+      }
 
-      clearInterval(stepInterval);
       setProcessingStep(processingSteps.length - 1);
-      markFreshData();
-
-      // Store result for summary card and typewriter effect
-      setAnalysisResult(result);
-      setFullAnalysis(result.analysis);
+      setAnalysisResult(null); // Do not display fabricated algorithmic confidence cards.
+      setFullAnalysis(payload.analysis);
       setHasAnalyzed(true);
-
-      // Record analysis for guest rate limiting
       recordAnalysis();
-
-      // Cache and save - get the record ID for feedback
-      if (result.analysis.length > 100) {
-        cacheAnalysis(result.analysis, analysisPrice, analysisChange);
-        const savedId = await saveAnalysis(result.analysis, analysisPrice, analysisChange, result.confidence, result.bias);
-        if (savedId) {
-          setCurrentAnalysisId(savedId);
-        }
-      }
-
-      // Silent completion - no toast notification
+      const savedId = saveAnalysis(payload.analysis, liveData.price, liveData.change24h);
+      if (savedId) setCurrentAnalysisId(savedId);
     } catch (error) {
-      console.error("Analysis error:", error);
-      
-      // On error, try to use cached analysis as fallback
-      const cached = getCachedAnalysis();
-      if (cached) {
-        setFullAnalysis(cached.analysis);
-        setDisplayedText(cached.analysis);
-        charIndexRef.current = cached.analysis.length;
-        setHasAnalyzed(true);
-        toast.warning(`Connection issue: Showing cached analysis from ${getCacheAge()}`);
-      } else {
-        toast.error("Failed to generate analysis. Please try again.");
-      }
+      console.error("[Zikalyze AI Agent] Analysis failed:", error);
+      const message = error instanceof Error
+        ? (error.name === "AbortError" ? "AI analysis timed out. Please try again." : error.message)
+        : "AI analysis failed. Please try again.";
+      toast.error(message);
     } finally {
+      window.clearTimeout(timeoutId);
       clearInterval(stepInterval);
       setIsAnalyzing(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crypto, currentPrice, currentChange, currentHigh, currentLow, currentVolume, marketCap, currentLanguage, saveAnalysis, liveData.onChain, liveData.sentiment, getCachedAnalysis, getCacheAge, cacheAnalysis, markFreshData, onChainMetrics, chartAPI.chartTrendInput, chartAPI.multiTimeframe, chartTrendData, multiTfData, realTimeFearGreed, isRealTimeData, actualDataSource, canAnalyze, openRateLimitModal, recordAnalysis]);
+  }, [canAnalyze, openRateLimitModal, liveData, crypto, multiTfData, chartTrendData, realTimeFearGreed, recordAnalysis, saveAnalysis, processingSteps]);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 🧠 BACKGROUND AI LEARNING — Silent, always-on data collection & adaptation
