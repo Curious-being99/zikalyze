@@ -43,10 +43,12 @@ export const useSharedLivePrice = (
     const priceData = prices.find(p => p.symbol.toUpperCase() === normalizedSymbol);
     
     if (priceData && priceData.current_price > 0) {
-      // Always consider live if WebSocket is connected and we have valid price data
-      // Removed 30-second freshness check - WebSocket data is always real-time
-      const hasValidSource = priceData.source && priceData.source !== 'Loading' && priceData.source !== 'Fallback';
-      const isRealtime = isLive || hasValidSource || connectedExchanges.length > 0;
+      // Only exchange-originated ticks received recently count as live.
+      // A cached/restored price must never be presented as a live feed.
+      const exchangeSources = ["Binance", "OKX", "Bybit", "Kraken", "Coinbase"];
+      const hasExchangeSource = Boolean(priceData.source && exchangeSources.includes(priceData.source));
+      const ageMs = priceData.lastUpdate ? Date.now() - priceData.lastUpdate : Number.POSITIVE_INFINITY;
+      const isRealtime = hasExchangeSource && ageMs >= 0 && ageMs <= 15_000 && isLive && connectedExchanges.length > 0;
       
       return {
         price: priceData.current_price,
@@ -54,7 +56,7 @@ export const useSharedLivePrice = (
         high24h: priceData.high_24h || 0,
         low24h: priceData.low_24h || 0,
         volume: priceData.total_volume || 0,
-        lastUpdate: priceData.lastUpdate || Date.now(),
+        lastUpdate: priceData.lastUpdate || 0,
         isLive: isRealtime,
         isConnecting: loading,
         source: priceData.source || (connectedExchanges.length > 0 
@@ -70,7 +72,7 @@ export const useSharedLivePrice = (
       high24h: 0,
       low24h: 0,
       volume: 0,
-      lastUpdate: Date.now(),
+      lastUpdate: 0,
       isLive: false,
       isConnecting: loading,
       source: 'Fallback',
