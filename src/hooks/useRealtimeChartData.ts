@@ -26,40 +26,6 @@ const formatTime = (date: Date): string => {
   });
 };
 
-// Generate realistic initial data points based on current price and 24h change
-const generateInitialDataPoints = (
-  price: number, 
-  volume: number, 
-  change24h: number, 
-  count: number = 20
-): ChartDataPoint[] => {
-  const points: ChartDataPoint[] = [];
-  const now = Date.now();
-  const interval = 60000; // 1 minute intervals
-  
-  // Calculate starting price based on 24h change
-  const startPrice = price / (1 + change24h / 100);
-  const priceStep = (price - startPrice) / count;
-  
-  for (let i = count - 1; i >= 0; i--) {
-    const time = new Date(now - i * interval);
-    // Linear interpolation with small random noise for realism
-    const progress = (count - i) / count;
-    const noise = (Math.random() - 0.5) * Math.abs(price - startPrice) * 0.05;
-    const pointPrice = startPrice + priceStep * (count - i) + noise;
-    const prevPrice = points.length > 0 ? points[points.length - 1].price : pointPrice;
-    
-    points.push({
-      time: formatTime(time),
-      price: Math.max(0.0001, pointPrice),
-      volume: Math.max(0, volume / count + (Math.random() - 0.5) * volume * 0.1),
-      positive: pointPrice >= prevPrice,
-    });
-  }
-  
-  return points;
-};
-
 /**
  * Hook that provides real-time chart data from the shared multi-exchange WebSocket system.
  * NO POLLING - all updates come from live WebSocket connections.
@@ -133,12 +99,12 @@ export const useRealtimeChartData = (symbol: string, coinGeckoId?: string) => {
     setError(null);
     setDataSource(detectSource());
 
-    // Initialize chart with synthetic historical data
+    // Start with the first observed live tick; never manufacture historical candles
     if (!initializedRef.current) {
       initializedRef.current = true;
-      const initialData = generateInitialDataPoints(currentPrice, currentVolume, currentChange);
+      const initialData: ChartDataPoint[] = [{ time: formatTime(new Date(now)), price: currentPrice, volume: currentVolume, positive: true }];
       setChartData(initialData);
-      lastPriceRef.current = initialData[0]?.price || currentPrice;
+      lastPriceRef.current = currentPrice;
       setPriceChange(currentChange);
       setIsLoading(false);
       lastUpdateTimeRef.current = now;
@@ -161,7 +127,7 @@ export const useRealtimeChartData = (symbol: string, coinGeckoId?: string) => {
       const newPoint: ChartDataPoint = {
         time: timeStr,
         price: currentPrice,
-        volume: currentVolume / 20, // Approximate per-minute volume
+        volume: currentVolume, // Exchange-reported volume; not synthetically apportioned
         positive: currentPrice >= (lastPoint?.price || currentPrice),
       };
 
