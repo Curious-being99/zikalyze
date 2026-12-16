@@ -132,11 +132,10 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const t = getTranslations(language);
   const trendEmoji = change >= 0 ? '📈' : '📉';
 
-  // Use provided on-chain data (real) or estimate (fallback)
-  // Mark source clearly for transparency
+  // Use only externally supplied on-chain evidence; unavailable metrics remain unavailable.
   const hasRealOnChain = !!onChainData && !['derived-deterministic', 'derived', 'unavailable'].includes(onChainData.source);
   const hasRealChartData = !!chartTrendData && chartTrendData.isLive && chartTrendData.candles.length >= 10;
-  const hasRealMultiTfData = !!multiTimeframeData && [multiTimeframeData['1h'], multiTimeframeData['4h']].some(frame => frame?.isLive === true);
+  const hasRealMultiTfData = !!multiTimeframeData && [multiTimeframeData['15m'], multiTimeframeData['1h'], multiTimeframeData['4h'], multiTimeframeData['1d']].every(frame => frame?.isLive === true);
   
   const onChainMetrics: OnChainMetrics = onChainData || estimateOnChainMetrics(crypto, price, change);
   const etfFlowData: ETFFlowData | null = null; // No verified ETF-flow provider is connected.
@@ -789,9 +788,9 @@ ${historicalContext}
 
 😊 Fear & Greed: [${fearGreedVisual.bar}] ${fearGreed} ${fearGreedVisual.emoji} ${fearGreedVisual.label}
    └─ Measures overall market emotion (0=Extreme Fear, 100=Extreme Greed)
-   └─ Source: Alternative.me (24h)
+   └─ Source: ${sentimentData?.fearGreed?.isLive ? 'Live sentiment feed' : 'Sentiment unavailable — neutral placeholder not used as evidence'}
 🐋 Whale Activity: ${getWhaleVisual(onChainMetrics.whaleActivity.netFlow, onChainMetrics.whaleActivity.buying, onChainMetrics.whaleActivity.selling)}
-   └─ Tracks large investor movements (whales = holders of >$1M)
+   └─ Verified large-wallet transfers only; price momentum cannot identify whales.
    └─ Net: ${hasRealOnChain ? onChainMetrics.whaleActivity.netFlow : 'UNAVAILABLE'} — no verified whale-flow provider connected
 🔗 Exchange Flow: ${onChainMetrics.exchangeNetFlow.trend} (${onChainMetrics.exchangeNetFlow.magnitude})
    └─ Shows if coins moving to exchanges (selling pressure) or wallets (holding)
