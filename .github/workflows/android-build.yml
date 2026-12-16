@@ -48,6 +48,13 @@ jobs:
       
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # Avoid the obsolete SDK package named `tools`.
+          cmdline-tools-version: 12266719
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
       
       - name: Install dependencies
         run: npm ci
@@ -78,6 +85,47 @@ jobs:
         working-directory: android
         run: ./gradlew bundleRelease
       
+      # Generate SHA-256 checksums and build provenance for installable artifacts.
+      - name: Generate and verify artifact checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-integrity
+          mapfile -d '' artifacts < <(find android/app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print0 | sort -z)
+          if [ "${#artifacts[@]}" -eq 0 ]; then
+            echo "No APK or AAB was produced; refusing to publish checksums." >&2
+            exit 1
+          fi
+          sha256sum "${artifacts[@]}" > build-integrity/SHA256SUMS
+          sha256sum --check build-integrity/SHA256SUMS
+          {
+            echo "repository=${GITHUB_REPOSITORY}"
+            echo "commit=${GITHUB_SHA}"
+            echo "commit_sha256=$(printf '%s' "${GITHUB_SHA}" | sha256sum | cut -d ' ' -f 1)"
+            echo "workflow=${GITHUB_WORKFLOW}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "run_attempt=${GITHUB_RUN_ATTEMPT}"
+            echo "build_type=${{ github.event.inputs.build_type || 'debug' }}"
+            echo "java_version=21"
+            echo "node_version=22"
+            echo "created_utc=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo
+            echo "Artifact SHA-256 values:"
+            cat build-integrity/SHA256SUMS
+          } > build-integrity/BUILD-METADATA.txt
+          echo "## Artifact integrity" >> "$GITHUB_STEP_SUMMARY"
+          echo "All produced APK/AAB files passed SHA-256 verification." >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          cat build-integrity/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload checksums and build provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: zikalyze-build-integrity
+          path: build-integrity/
+          if-no-files-found: error
+          retention-days: 90
       # Upload artifacts
       - name: Upload Debug APK
         if: github.event.inputs.build_type != 'release'
