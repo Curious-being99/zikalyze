@@ -95,19 +95,13 @@ export function calculateADX(
   period: number = 14
 ): ADXResult {
   if (candles.length < period + 1) {
-    // Not enough data — estimate from price action
-    const lastCandle = candles[candles.length - 1] || { high: 0, low: 0, close: 0 };
-    const range = lastCandle.high - lastCandle.low;
-    // Prevent NaN by checking if close is valid (non-zero)
-    const estimatedADX = lastCandle.close > 0 
-      ? Math.min(50, Math.max(15, (range / lastCandle.close) * 1000))
-      : 25; // Default to 25 if close is 0 or invalid
-    
+    // ADX requires a complete directional-movement lookback. Never estimate it
+    // from a single candle or silently classify an unknown regime.
     return {
-      adx: estimatedADX,
-      plusDI: 50,
-      minusDI: 50,
-      regime: estimatedADX > 25 ? 'TRENDING' : estimatedADX < 20 ? 'RANGING' : 'TRANSITIONAL',
+      adx: 0,
+      plusDI: 0,
+      minusDI: 0,
+      regime: 'TRANSITIONAL',
       trendDirection: 'NEUTRAL',
       strength: 'WEAK'
     };
