@@ -587,8 +587,8 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     // Update learned patterns using persistent hook (AI adaptation)
     const biasChanged = learnedPatterns.lastBias !== result.bias;
     updatePatterns({
-      trendAccuracy: priceHistoryRef.current.length > 10 ? 
-        (learnedPatterns.trendAccuracy * 0.95 + (result.confidence / 100) * 0.05) : learnedPatterns.trendAccuracy,
+      // Confidence is not an observed prediction outcome; keep accuracy unchanged.
+      trendAccuracy: learnedPatterns.trendAccuracy,
       avgVelocity: (learnedPatterns.avgVelocity * 0.9 + Math.abs(priceVelocity) * 0.1),
       volatility: (learnedPatterns.volatility * 0.9 + volatility * 0.1),
       lastBias: result.bias,
@@ -694,9 +694,8 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     setFeedbackLoading(null);
     
     if (success) {
-      // Record outcome to persistent AI learning
-      await recordOutcome(wasCorrect, learnedPatterns.lastBias);
-      toast.success(wasCorrect ? "Thanks! AI will remember this success 🎯" : "Thanks! AI will learn from this mistake.");
+      // User feedback is subjective and is not a verified market-price label.
+      toast.success("Feedback saved. It will not be counted as verified model accuracy.");
     } else {
       toast.error("Failed to submit feedback");
     }
