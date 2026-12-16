@@ -1254,16 +1254,12 @@ export function performTopDownAnalysis(
     // Uses weighted strength for fine-tuning when partial alignment
     let confluenceScore: number;
     if (maxAlignedTFs === 4) {
-      // All 5 timeframes aligned = 100% confluence
       confluenceScore = 100;
-    } else if (maxAlignedTFs === 2) {
-      // 3/4 live aligned = 85-95% based on strength
-      confluenceScore = 85 + Math.round((dominantWeight / totalWeight) * 10);
     } else if (maxAlignedTFs === 3) {
-      // 3/5 aligned = 65-80% based on strength
       confluenceScore = 65 + Math.round((dominantWeight / totalWeight) * 15);
+    } else if (maxAlignedTFs === 2) {
+      confluenceScore = 45 + Math.round((dominantWeight / totalWeight) * 15);
     } else {
-      // Less than 3 aligned = use weighted calculation (low confluence)
       confluenceScore = Math.round((dominantWeight / totalWeight) * 100);
     }
     
@@ -1302,11 +1298,9 @@ export function performTopDownAnalysis(
     
     reasoning.push(`📊 Multi-TF Confluence: ${confluenceScore}%`);
     
-    // Only use multiTfData.confluence.strength if it doesn't incorrectly boost to 100%
-    // The 100% should only be reached when all 5 timeframes are aligned
-    const finalConfluenceScore = maxAlignedTFs === 4 
-      ? 100 
-      : Math.min(99, Math.max(confluenceScore, multiTfData.confluence.strength));
+    // Only the four live timeframe observations contribute; do not trust a
+    // pre-aggregated strength that may include unavailable frames.
+    const finalConfluenceScore = confluenceScore;
     
     return {
       weekly, daily, h4, h1, m15,
