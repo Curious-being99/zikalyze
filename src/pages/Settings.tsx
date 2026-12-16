@@ -233,7 +233,7 @@ const Settings = () => {
                                   <Copy className="h-3 w-3" />
                                 </button>
                                 <a
-                                  href={`https://etherscan.io/address/${user.address}`}
+                                  href={`https://kas.fyi/address/${user.address}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-muted-foreground hover:text-foreground transition-colors"
@@ -266,7 +266,7 @@ const Settings = () => {
                         </div>
                         <div className="relative">
                           <Input
-                            value={showPrivateKey ? (getPrivateKey() || "") : "0x" + "•".repeat(64)}
+                            value={showPrivateKey ? (getPrivateKey() || "") : "•".repeat(64)}
                             readOnly
                             className="pr-20 font-mono text-xs"
                           />
@@ -597,7 +597,7 @@ const Settings = () => {
                     <div className="p-4 rounded-xl bg-secondary/50">
                       <div className="font-medium text-foreground mb-2">Account Security</div>
                       <div className="text-sm text-muted-foreground mb-3">
-                        Your wallet is generated from your username and password. Keep your private key safe as a backup.
+                        Your Kaspa wallet is controlled by its raw private key. The username is only a display label.
                       </div>
                       <Button variant="outline" onClick={() => setActiveTab("profile")}>
                         View Private Key
@@ -607,7 +607,7 @@ const Settings = () => {
                     <div className="p-4 rounded-xl bg-muted/50 border border-border">
                       <div className="font-medium text-foreground mb-2">Sign Out</div>
                       <div className="text-sm text-muted-foreground mb-3">
-                        To sign out, go to your profile settings above. You can always sign back in with your private key or recover using your username and password.
+                        To sign back in, import the original Kaspa private key. Zikalyze cannot reset or recreate a lost key.
                       </div>
                     </div>
 
@@ -615,9 +615,9 @@ const Settings = () => {
                       <div className="font-medium text-foreground mb-2">Best Practices</div>
                       <ul className="text-sm text-muted-foreground list-disc list-inside space-y-1">
                         <li>Never share your private key with anyone</li>
-                        <li>Use a strong, unique password for your account</li>
+                        <li>Never enter your private key into untrusted websites or forms</li>
                         <li>Save your private key in a secure location</li>
-                        <li>Remember your username for easy recovery</li>
+                        <li>Keep an offline backup of the original private key</li>
                       </ul>
                     </div>
                   </div>
