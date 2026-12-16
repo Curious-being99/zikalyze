@@ -18,10 +18,6 @@ interface LivePriceData {
   source: string;
 }
 
-// Supabase project URL for WebSocket proxy
-const SUPABASE_PROJECT_ID = "eqtzrftndyninwasclfd";
-const WS_PROXY_URL = `wss://${SUPABASE_PROJECT_ID}.supabase.co/functions/v1/crypto-ws-proxy`;
-
 // Binance direct WebSocket as fallback
 const BINANCE_WS_URL = "wss://stream.binance.com:9443/ws";
 
@@ -44,7 +40,7 @@ export const useBinanceLivePrice = (symbol: string, fallbackPrice?: number, fall
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const connectionTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isMountedRef = useRef(true);
-  const useProxyRef = useRef(true); // Try proxy first
+  const useProxyRef = useRef(false); // Direct Binance WebSocket only
   const connectionStartTimeRef = useRef<number>(0);
 
   // Resilience utilities
@@ -86,15 +82,8 @@ export const useBinanceLivePrice = (symbol: string, fallbackPrice?: number, fall
     let wsUrl: string;
     let sourceName: string;
     
-    if (useProxyRef.current) {
-      // Use server-side proxy (bypasses CORS, more reliable)
-      wsUrl = `${WS_PROXY_URL}?symbol=${symbol.toUpperCase()}`;
-      sourceName = 'Binance (Proxy)';
-    } else {
-      // Direct Binance connection (fallback)
-      wsUrl = `${BINANCE_WS_URL}/${symbol.toLowerCase()}usdt@ticker`;
-      sourceName = 'Binance (Direct)';
-    }
+    wsUrl = `${BINANCE_WS_URL}/${symbol.toLowerCase()}usdt@ticker`;
+    sourceName = 'Binance (Direct)';
 
     console.log(`[LivePrice] Connecting to ${sourceName} for ${symbol} (attempt ${backoffRef.current.getAttempt() + 1})`);
     connectionStartTimeRef.current = Date.now();
