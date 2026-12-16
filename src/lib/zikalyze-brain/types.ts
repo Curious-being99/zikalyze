@@ -204,7 +204,7 @@ export interface LayerBetaResult {
   rsiAnalysis: { value: number; condition: 'OVERBOUGHT' | 'OVERSOLD' | 'NEUTRAL' };
   macdAnalysis: { histogram: number; signal: string; momentum: 'BULLISH' | 'BEARISH' | 'NEUTRAL' };
   hiddenCorrelations: string[];
-  fearGreedComparison: { current: number; historicalExtremeFear: number; similarity: number };
+  fearGreedComparison: { current: number | null; historicalExtremeFear: number; similarity: number };
   marketPhase: 'DISTRIBUTION' | 'ACCUMULATION' | 'CAPITULATION' | 'EUPHORIA' | 'NEUTRAL';
   reversalProbability: number;
   confidence: number;
