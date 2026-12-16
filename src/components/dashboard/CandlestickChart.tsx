@@ -25,7 +25,8 @@ const CandlestickChart = ({ crypto = "BTC" }: CandlestickChartProps) => {
   const widgetRef = useRef<{ remove?: () => void } | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const symbol = tradingViewSymbols[crypto.toUpperCase()];
+  const normalizedSymbol = crypto.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const symbol = tradingViewSymbols[normalizedSymbol] ?? (normalizedSymbol ? `${normalizedSymbol}USDT` : undefined);
 
   useEffect(() => {
     let cancelled = false;
