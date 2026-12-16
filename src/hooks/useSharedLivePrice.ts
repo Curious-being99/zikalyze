@@ -30,8 +30,8 @@ interface CoinGeckoMarketRow {
   total_volume?: number | null;
 }
 
-const PRICE_REFRESH_MS = 10_000;
-const MAX_LIVE_AGE_MS = 15_000;
+const PRICE_REFRESH_MS = 15_000;
+const MAX_LIVE_AGE_MS = 25_000;
 
 /**
  * Shared market-price resolver.
