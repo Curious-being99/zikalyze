@@ -14,25 +14,22 @@ export function analyzeInstitutionalVsRetail(data: {
 }): InstitutionalVsRetail {
   const { etfFlow, onChain, socialSentiment, fearGreed, change } = data;
 
-  // Institutional signals (ETF flows, whale activity, exchange outflows)
-  let instBullSignals = 0;
-  let instBearSignals = 0;
-
-  // Only factor in ETF flows if available (BTC/ETH only)
+  // Only verified ETF/on-chain evidence may influence institutional bias.
+  // Missing holder/flow data is unknown, not evidence of distribution.
+  const hasVerifiedOnChain = !['derived-deterministic', 'derived', 'unavailable'].includes(onChain.source);
   if (etfFlow) {
     const netFlow = etfFlow.btcNetFlow24h || etfFlow.ethNetFlow24h;
     if (netFlow > 100) instBullSignals += 2;
     else if (netFlow < -100) instBearSignals += 2;
   }
-
-  if (onChain.exchangeNetFlow.trend === 'OUTFLOW') instBullSignals += 1;
-  else if (onChain.exchangeNetFlow.trend === 'INFLOW') instBearSignals += 1;
-
-  if (onChain.whaleActivity.netFlow === 'NET BUYING') instBullSignals += 2;
-  else if (onChain.whaleActivity.netFlow === 'NET SELLING') instBearSignals += 2;
-
-  if (onChain.longTermHolders.accumulating) instBullSignals += 1;
-  else instBearSignals += 1;
+  if (hasVerifiedOnChain) {
+    if (onChain.exchangeNetFlow.trend === 'OUTFLOW') instBullSignals += 1;
+    else if (onChain.exchangeNetFlow.trend === 'INFLOW') instBearSignals += 1;
+    if (onChain.whaleActivity.netFlow === 'NET BUYING') instBullSignals += 2;
+    else if (onChain.whaleActivity.netFlow === 'NET SELLING') instBearSignals += 2;
+    if (onChain.longTermHolders.accumulating) instBullSignals += 1;
+    else if (onChain.longTermHolders.sentiment === 'DISTRIBUTING') instBearSignals += 1;
+  }
 
   // Retail signals (social sentiment, Fear & Greed)
   let retailBullSignals = 0;
@@ -55,20 +52,20 @@ export function analyzeInstitutionalVsRetail(data: {
     retailBullSignals > retailBearSignals + 1 ? 'BULLISH' :
     retailBearSignals > retailBullSignals + 1 ? 'BEARISH' : 'NEUTRAL';
 
-  const institutionalConfidence = Math.min(85, 50 + Math.abs(instBullSignals - instBearSignals) * 12);
-  const retailConfidence = Math.min(75, 45 + Math.abs(retailBullSignals - retailBearSignals) * 10);
+  const institutionalConfidence = instBullSignals + instBearSignals > 0 ? Math.min(85, 50 + Math.abs(instBullSignals - instBearSignals) * 12) : 0;
+  const retailConfidence = retailBullSignals + retailBearSignals > 0 ? Math.min(75, 45 + Math.abs(retailBullSignals - retailBearSignals) * 10) : 0;
 
   const divergence = institutionalBias !== retailBias && institutionalBias !== 'NEUTRAL' && retailBias !== 'NEUTRAL';
 
   let divergenceNote = '';
   if (divergence) {
     if (institutionalBias === 'BULLISH' && retailBias === 'BEARISH') {
-      divergenceNote = 'Smart money accumulating while retail panics — historically bullish';
+      divergenceNote = 'Verified institutional/on-chain signals diverge from retail sentiment';
     } else if (institutionalBias === 'BEARISH' && retailBias === 'BULLISH') {
-      divergenceNote = 'Institutions distributing to retail FOMO — caution advised';
+      divergenceNote = 'Verified institutional/on-chain signals diverge from retail sentiment';
     }
   } else if (institutionalBias === retailBias && institutionalBias !== 'NEUTRAL') {
-    divergenceNote = `Aligned ${institutionalBias.toLowerCase()} sentiment across all participants — strong conviction`;
+    divergenceNote = `Available institutional/on-chain and retail signals are both ${institutionalBias.toLowerCase()}`;
   }
 
   return {
