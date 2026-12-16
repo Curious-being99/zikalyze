@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { https } from "node:https";
+import https from "node:https";
 import { inflateRawSync } from "node:zlib";
 
 const VERSION = "2.1.0";
