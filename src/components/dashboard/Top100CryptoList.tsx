@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo, memo } from "react";
+import PriceChart from "./PriceChart";
 import { useTranslation } from "react-i18next";
 import { CryptoPrice } from "@/hooks/useCryptoPrices";
 import { usePriceAlerts } from "@/hooks/usePriceAlerts";
@@ -79,7 +80,7 @@ const CryptoRow = memo(({
   
   return (
     <tr
-      onClick={() => onSelect(crypto.symbol.toUpperCase())}
+      onClick={() => { onSelect(crypto.symbol.toUpperCase()); setDetailCrypto(crypto); }}
       className={`border-b border-border/50 cursor-pointer transition-colors hover:bg-secondary/50 ${
         isSelected ? "bg-primary/10" : ""
       }`}
@@ -181,6 +182,10 @@ const Top100CryptoList = ({ onSelect, selected, prices: propPrices, loading: pro
   const [targetPrice, setTargetPrice] = useState("");
   const [alertCondition, setAlertCondition] = useState<"above" | "below">("above");
   const [searchQuery, setSearchQuery] = useState("");
+  const [detailCrypto, setDetailCrypto] = useState<CryptoPrice | null>(null);
+  const [coinDescription, setCoinDescription] = useState("");
+  const [descriptionLoading, setDescriptionLoading] = useState(false);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
   
   // Track previous prices for flash animation
   const prevPricesRef = useRef<Map<string, number>>(new Map());
@@ -201,6 +206,38 @@ const Top100CryptoList = ({ onSelect, selected, prices: propPrices, loading: pro
         crypto.symbol.toLowerCase().includes(query)
     );
   }, [prices, searchQuery]);
+
+  // Fetch the selected coin's description from CoinGecko using its real asset ID.
+  useEffect(() => {
+    if (!detailCrypto) return;
+    const controller = new AbortController();
+    setCoinDescription("");
+    setDescriptionError(null);
+    setDescriptionLoading(true);
+
+    fetch(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(detailCrypto.id)}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false&sparkline=false`, {
+      signal: controller.signal,
+      headers: { accept: "application/json" }
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(response.status === 429 ? "Coin data provider rate limit reached. Try again shortly." : `Coin description unavailable (HTTP ${response.status}).`);
+        return response.json();
+      })
+      .then((data) => {
+        const raw = typeof data?.description?.en === "string" ? data.description.en : "";
+        const plain = raw.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\\s+/g, " ").trim();
+        if (!plain) throw new Error("The data provider has no description for this asset.");
+        setCoinDescription(plain);
+      })
+      .catch((error) => {
+        if (error instanceof Error && error.name !== "AbortError") setDescriptionError(error.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDescriptionLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [detailCrypto?.id]);
 
   // Detect price changes and trigger flash animations with UI throttling
   useEffect(() => {
@@ -470,10 +507,10 @@ const Top100CryptoList = ({ onSelect, selected, prices: propPrices, loading: pro
           </div>
         )}
         
-        <div className="-mx-3 px-3 pb-2 sm:-mx-0 sm:px-0 sm:pb-0">
-          <table className="w-full">
+        <div className="-mx-3 px-3 pb-2 sm:-mx-0 sm:px-0 sm:pb-0 max-h-[min(60vh,520px)] overflow-y-auto overflow-x-auto overscroll-contain touch-pan-y" data-pull-scroll-region>
+          <table className="w-full min-w-[640px]">
             <thead>
-              <tr className="text-left text-xs text-muted-foreground border-b border-border">
+              <tr className="sticky top-0 z-[1] bg-card text-left text-xs text-muted-foreground border-b border-border">
                 <th className="pb-2 pr-2 font-medium sm:pb-3 sm:pr-4 md:pr-3">Name</th>
                 <th className="pb-2 px-2 font-medium text-right sm:pb-3 md:pr-3">Price</th>
                 <th className="pb-2 px-2 font-medium text-right sm:pb-3 md:pr-3">24h %</th>
@@ -503,6 +540,59 @@ const Top100CryptoList = ({ onSelect, selected, prices: propPrices, loading: pro
           </table>
         </div>
       </div>
+
+      {/* Live asset details */}
+      <Dialog open={!!detailCrypto} onOpenChange={(open) => { if (!open) setDetailCrypto(null); }}>
+        <DialogContent className="max-h-[90dvh] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-2xl">
+          {detailCrypto && (
+            <>
+              <DialogHeader>
+                <div className="flex items-center gap-3">
+                  <img src={detailCrypto.image} alt={detailCrypto.name} className="h-10 w-10 rounded-full" />
+                  <div className="min-w-0">
+                    <DialogTitle>{detailCrypto.name} ({detailCrypto.symbol.toUpperCase()})</DialogTitle>
+                    <DialogDescription>Market data and asset overview · CoinGecko asset ID: {detailCrypto.id}</DialogDescription>
+                  </div>
+                </div>
+              </DialogHeader>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div className="rounded-lg bg-secondary/60 p-3">
+                  <div className="text-xs text-muted-foreground">Market cap</div>
+                  <div className="mt-1 font-semibold tabular-nums">{detailCrypto.market_cap > 0 ? currencySymbol + detailCrypto.market_cap.toLocaleString(undefined, { maximumFractionDigits: 0 }) : "Unavailable"}</div>
+                </div>
+                <div className="rounded-lg bg-secondary/60 p-3">
+                  <div className="text-xs text-muted-foreground">Market cap rank</div>
+                  <div className="mt-1 font-semibold">{detailCrypto.market_cap_rank ? `#${detailCrypto.market_cap_rank}` : "Unavailable"}</div>
+                </div>
+                <div className="rounded-lg bg-secondary/60 p-3">
+                  <div className="text-xs text-muted-foreground">Current price</div>
+                  <div className="mt-1 font-semibold tabular-nums">{formatPrice(detailCrypto.current_price)}</div>
+                </div>
+                <div className="rounded-lg bg-secondary/60 p-3">
+                  <div className="text-xs text-muted-foreground">24h change</div>
+                  <div className={`mt-1 font-semibold tabular-nums ${detailCrypto.price_change_percentage_24h >= 0 ? "text-success" : "text-destructive"}`}>{detailCrypto.price_change_percentage_24h >= 0 ? "+" : ""}{detailCrypto.price_change_percentage_24h.toFixed(2)}%</div>
+                </div>
+                <div className="rounded-lg bg-secondary/60 p-3">
+                  <div className="text-xs text-muted-foreground">24h volume</div>
+                  <div className="mt-1 font-semibold tabular-nums">{detailCrypto.total_volume > 0 ? currencySymbol + detailCrypto.total_volume.toLocaleString(undefined, { maximumFractionDigits: 0 }) : "Unavailable"}</div>
+                </div>
+                <div className="rounded-lg bg-secondary/60 p-3">
+                  <div className="text-xs text-muted-foreground">Circulating supply</div>
+                  <div className="mt-1 font-semibold tabular-nums">{detailCrypto.circulating_supply > 0 ? detailCrypto.circulating_supply.toLocaleString(undefined, { maximumFractionDigits: 2 }) + " " + detailCrypto.symbol.toUpperCase() : "Unavailable"}</div>
+                </div>
+              </div>
+              <PriceChart crypto={detailCrypto.symbol.toUpperCase()} coinGeckoId={detailCrypto.id} change24h={detailCrypto.price_change_percentage_24h} />
+              <section className="space-y-2">
+                <h3 className="text-sm font-semibold">About {detailCrypto.name}</h3>
+                {descriptionLoading ? <p className="text-sm text-muted-foreground">Loading verified asset description…</p>
+                  : descriptionError ? <p className="text-sm text-muted-foreground">{descriptionError}</p>
+                  : <p className="text-sm leading-relaxed text-muted-foreground">{coinDescription}</p>}
+                <p className="text-[11px] text-muted-foreground">Market figures come from the live market feed. Description is fetched on demand from CoinGecko. If a source has no data, it is shown as unavailable.</p>
+              </section>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Alert Dialog */}
       <Dialog open={alertDialogOpen} onOpenChange={setAlertDialogOpen}>
