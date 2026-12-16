@@ -32,7 +32,8 @@ const SentimentAnalysis = ({ crypto }: SentimentAnalysisProps) => {
     setLoading(true);
     setError(null);
     try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || (window.location.protocol === "capacitor:" ? "https://zikalyze.com" : window.location.origin)).replace(/\\/$/, "");
+      const configuredApiBase = import.meta.env.VITE_API_BASE_URL || (window.location.protocol === "capacitor:" ? "https://zikalyze.com" : window.location.origin);
+      const apiBase = configuredApiBase.endsWith("/") ? configuredApiBase.slice(0, -1) : configuredApiBase;
       const response = await fetch(`${apiBase}/api/social-rss?symbol=${encodeURIComponent(crypto.toUpperCase())}`, {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(15000)
@@ -41,7 +42,7 @@ const SentimentAnalysis = ({ crypto }: SentimentAnalysisProps) => {
       const contentType = response.headers.get("content-type") || "";
       const body = await response.text();
       if (!contentType.toLowerCase().includes("application/json")) {
-        const preview = body.replace(/\\s+/g, " ").slice(0, 140);
+        const preview = body.split(/\s+/g).join(" ").slice(0, 140);
         throw new Error(`RSS API returned non-JSON content (HTTP ${response.status}, ${contentType || "unknown content type"}). The API route may not be deployed at this host. ${preview}`);
       }
       let result: FeedResponse & { error?: string };
