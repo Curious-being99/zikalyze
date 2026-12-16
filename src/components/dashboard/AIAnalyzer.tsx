@@ -367,7 +367,6 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
       return;
     }
 
-    // Never send placeholder, cached or synthetic prices to the AI.
     const priceAgeMs = Date.now() - liveData.lastUpdated;
     if (!liveData.priceIsLive || !Number.isFinite(liveData.price) || liveData.price <= 0 || priceAgeMs > 15000) {
       toast.error("Fresh exchange price data is unavailable. Analysis is paused to prevent misleading results.");
@@ -384,80 +383,84 @@ const AIAnalyzer = ({ crypto, price, change, high24h, low24h, volume, marketCap,
     setFeedbackSubmitted(false);
     charIndexRef.current = 0;
 
-    const stepInterval = setInterval(() => {
-      setProcessingStep(prev => prev < processingSteps.length - 1 ? prev + 1 : prev);
-    }, 600);
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
-
     try {
-      const timeframeData = multiTfData && !multiTfData.isLoading ? {
-        "15m": multiTfData["15m"] || null,
-        "1h": multiTfData["1h"] || null,
-        "4h": multiTfData["4h"] || null,
-        "1d": multiTfData["1d"] || null,
-      } : {};
+      const toFrame = (frame: (typeof multiTfData)["1h"], timeframe: Timeframe): TimeframeAnalysisInput | null =>
+        frame ? {
+          timeframe,
+          trend: frame.trend,
+          trendStrength: frame.trendStrength,
+          ema9: frame.ema9,
+          ema21: frame.ema21,
+          rsi: frame.rsi,
+          support: frame.support,
+          resistance: frame.resistance,
+          volumeTrend: frame.volumeTrend,
+          higherHighs: frame.higherHighs,
+          higherLows: frame.higherLows,
+          lowerHighs: frame.lowerHighs,
+          lowerLows: frame.lowerLows,
+          isLive: frame.isLive
+        } : null;
 
-      const candles = chartTrendData?.isLive && Array.isArray(chartTrendData.candles)
-        ? chartTrendData.candles.slice(-100).map(c => ({
-            open: c.open, high: c.high, low: c.low, close: c.close,
-            volume: c.volume, time: c.timestamp
-          }))
-        : [];
+      const adaptedMultiTfData: MultiTimeframeInput | undefined =
+        multiTfData && !multiTfData.isLoading ? {
+          "15m": toFrame(multiTfData["15m"], "15m"),
+          "1h": toFrame(multiTfData["1h"], "1h"),
+          "4h": toFrame(multiTfData["4h"], "4h"),
+          "1d": toFrame(multiTfData["1d"], "1d"),
+          confluence: multiTfData.confluence
+        } : undefined;
 
-      const market = {
+      const adaptedChartData = chartTrendData?.isLive && chartTrendData.candles.length >= 10 ? {
+        candles: chartTrendData.candles,
+        trend24h: chartTrendData.trend24h,
+        trendStrength: chartTrendData.trendStrength,
+        higherHighs: chartTrendData.higherHighs,
+        higherLows: chartTrendData.higherLows,
+        lowerHighs: chartTrendData.lowerHighs,
+        lowerLows: chartTrendData.lowerLows,
+        ema9: chartTrendData.ema9,
+        ema21: chartTrendData.ema21,
+        rsi: chartTrendData.rsi,
+        volumeTrend: chartTrendData.volumeTrend,
+        priceVelocity: chartTrendData.priceVelocity,
+        isLive: true,
+        source: chartTrendData.source
+      } : undefined;
+
+      const result = runClientSideAnalysis({
+        crypto,
         price: liveData.price,
-        change24h: liveData.change24h,
-        high24h: liveData.high24h > 0 ? liveData.high24h : null,
-        low24h: liveData.low24h > 0 ? liveData.low24h : null,
-        volume24h: liveData.volume > 0 ? liveData.volume : null,
-        priceSource: liveData.dataSourcesSummary,
-        priceUpdatedAt: new Date(liveData.lastUpdated).toISOString(),
-        dataQuality: candles.length >= 5 ? "live_price_and_live_candles" : "live_price_candles_unavailable",
-        timeframes: timeframeData,
-        candles: candles.length ? { "1h": candles } : {},
-        fearGreed: realTimeFearGreed.isLive ? {
-          value: realTimeFearGreed.value,
-          label: realTimeFearGreed.label,
-          source: realTimeFearGreed.source,
-          timestamp: new Date(realTimeFearGreed.apiTimestamp).toISOString()
-        } : null,
-      };
-
-      const response = await fetch(AI_API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ symbol: crypto, timeframe: "1h", market }),
-        signal: controller.signal,
+        change: liveData.change24h,
+        high24h: liveData.high24h > 0 ? liveData.high24h : liveData.price,
+        low24h: liveData.low24h > 0 ? liveData.low24h : liveData.price,
+        volume: liveData.volume,
+        marketCap,
+        language: currentLanguage,
+        isLiveData: true,
+        dataSource: liveData.dataSourcesSummary,
+        sentimentData: realTimeFearGreed.isLive ? {
+          fearGreed: { value: realTimeFearGreed.value, label: realTimeFearGreed.label, isLive: true }
+        } : undefined,
+        chartTrendData: adaptedChartData,
+        multiTimeframeData: adaptedMultiTfData
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(typeof payload.error === "string" ? payload.error : `AI service failed (HTTP ${response.status})`);
-      }
-      if (typeof payload.analysis !== "string" || !payload.analysis.trim()) {
-        throw new Error("AI service returned an empty analysis");
-      }
 
       setProcessingStep(processingSteps.length - 1);
-      setAnalysisResult(null); // Do not display fabricated algorithmic confidence cards.
-      setFullAnalysis(payload.analysis);
+      setAnalysisResult(result);
+      setFullAnalysis(result.analysis);
       setHasAnalyzed(true);
       recordAnalysis();
-      const savedId = saveAnalysis(payload.analysis, liveData.price, liveData.change24h);
+      const savedId = saveAnalysis(result.analysis, liveData.price, liveData.change24h);
       if (savedId) setCurrentAnalysisId(savedId);
     } catch (error) {
-      console.error("[Zikalyze AI Agent] Analysis failed:", error);
-      const message = error instanceof Error
-        ? (error.name === "AbortError" ? "AI analysis timed out. Please try again." : error.message)
-        : "AI analysis failed. Please try again.";
-      toast.error(message);
+      console.error("[Zikalyze AI Brain] Local analysis failed:", error);
+      toast.error(error instanceof Error ? error.message : "Local AI analysis failed. Please try again.");
     } finally {
-      window.clearTimeout(timeoutId);
-      clearInterval(stepInterval);
       setIsAnalyzing(false);
     }
-  }, [canAnalyze, openRateLimitModal, liveData, crypto, multiTfData, chartTrendData, realTimeFearGreed, recordAnalysis, saveAnalysis, processingSteps]);
-
+  }, [canAnalyze, openRateLimitModal, liveData, crypto, marketCap, currentLanguage, multiTfData, chartTrendData, realTimeFearGreed, recordAnalysis, saveAnalysis, processingSteps]);
+  
   // ═══════════════════════════════════════════════════════════════════════════
   // 🧠 BACKGROUND AI LEARNING — Silent, always-on data collection & adaptation
   // ═══════════════════════════════════════════════════════════════════════════
