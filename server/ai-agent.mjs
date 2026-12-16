@@ -9,7 +9,7 @@ const AI_MODEL = process.env.AI_MODEL || "gpt-4.1-mini";
 const OLLAMA_BASE_URL = (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/$/, "");
 const OLLAMA_MODEL = process.env.OLLAMA_MODEL || "qwen2.5:3b";
 const PROVIDER = API_KEY ? "openai-compatible" : "ollama-local";
-const ALLOWED_ORIGINS = new Set((process.env.ALLOWED_ORIGINS || "http://localhost:5173,http://127.0.0.1:5173,https://zikalyze.com,https://www.zikalyze.com").split(",").map(v => v.trim()).filter(Boolean));
+const ALLOWED_ORIGINS = new Set((process.env.ALLOWED_ORIGINS || "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173,https://zikalyze.com,https://www.zikalyze.com").split(",").map(v => v.trim()).filter(Boolean));
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = Number(process.env.AI_RATE_LIMIT_PER_MINUTE || 12);
 const requests = new Map();
@@ -158,7 +158,7 @@ const server = http.createServer(async (req,res) => {
         catch (error) { result = {error:error instanceof Error?error.message:"Tool failed"}; }
         messages.push(API_KEY
           ? {role:"tool",tool_call_id:call.id,content:JSON.stringify(result)}
-          : {role:"tool",content:JSON.stringify(result)});
+          : {role:"tool",tool_name:call.function.name,content:JSON.stringify(result)});
       }
     }
     if (!answer.trim()) throw new Error("Agent did not complete its analysis");
