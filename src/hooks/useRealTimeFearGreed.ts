@@ -117,21 +117,8 @@ async function fetchFearGreedIndex(): Promise<{
  * Hook that provides real-time Fear & Greed index data.
  * Automatically refreshes and provides derived metrics for AI analysis.
  */
-export function useRealTimeFearGreed(): FearGreedData {
-  const [data, setData] = useState<FearGreedData>({
-    value: 50,
-    label: 'Neutral',
-    previousValue: 50,
-    previousLabel: 'Neutral',
-    timestamp: Date.now(),
-    apiTimestamp: Date.now(),
-    isLive: false,
-    source: 'initializing',
-    trend: 'STABLE',
-    extremeLevel: 'NEUTRAL',
-    aiWeight: 0.2,
-    dataAgeHours: 0
-  });
+export function useRealTimeFearGreed(): FearGreedData | null {
+  const [data, setData] = useState<FearGreedData | null>(null);
 
   const mountedRef = useRef(true);
   const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -172,14 +159,8 @@ export function useRealTimeFearGreed(): FearGreedData {
       setData(newData);
       console.log(`[FearGreed] LIVE: ${result.value} (${result.label}) | Age: ${dataAgeHours.toFixed(1)}h | Trend: ${newData.trend} | AI Weight: ${newData.aiWeight.toFixed(2)}`);
     } else {
-      // Keep existing data but mark as potentially stale
-      const age = (now - data.apiTimestamp) / MS_PER_HOUR;
-      setData(prev => ({
-        ...prev,
-        isLive: age < LIVE_DATA_THRESHOLD_HOURS, // Still live if API data fresher than threshold
-        source: 'cached',
-        dataAgeHours: age
-      }));
+      // Clear missing/stale provider values; never substitute a neutral score.
+      setData(null);
     }
   }, []);
 

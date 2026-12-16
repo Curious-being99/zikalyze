@@ -1,122 +1,89 @@
-import { ComposedChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
-import { usePriceData } from "@/contexts/PriceDataContext";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
+import { AlertCircle, Radio } from "lucide-react";
 
-interface CandlestickChartProps {
-  crypto?: string;
-}
+const tradingViewSymbols: Record<string, string> = {
+  BTC:"BTCUSDT", ETH:"ETHUSDT", SOL:"SOLUSDT", XRP:"XRPUSDT", DOGE:"DOGEUSDT",
+  ADA:"ADAUSDT", DOT:"DOTUSDT", AVAX:"AVAXUSDT", LINK:"LINKUSDT", MATIC:"POLUSDT",
+  POL:"POLUSDT", BNB:"BNBUSDT", ATOM:"ATOMUSDT", UNI:"UNIUSDT", LTC:"LTCUSDT",
+  NEAR:"NEARUSDT", APT:"APTUSDT", SUI:"SUIUSDT", ARB:"ARBUSDT", OP:"OPUSDT",
+  INJ:"INJUSDT", PEPE:"PEPEUSDT", SHIB:"SHIBUSDT", KAS:"KASUSDT",
+  HBAR:"HBARUSDT", ICP:"ICPUSDT"
+};
+
+interface CandlestickChartProps { crypto?: string; }
 
 const CandlestickChart = ({ crypto = "BTC" }: CandlestickChartProps) => {
-  const { prices, loading, getPriceBySymbol } = usePriceData();
-  const [viewMode, setViewMode] = useState<"indicator" | "dashboard">("dashboard");
-
-  const chartData = useMemo(() => {
-    if (prices.length === 0) return [];
-
-    // Get top 10 cryptos by market cap for candlestick visualization
-    const topCryptos = [...prices]
-      .filter(p => p.market_cap && p.current_price)
-      .sort((a, b) => (b.market_cap || 0) - (a.market_cap || 0))
-      .slice(0, 10);
-
-    return topCryptos.map((coin) => {
-      const change = coin.price_change_percentage_24h || 0;
-      const isBullish = change >= 0;
-      
-      return {
-        name: coin.symbol.toUpperCase(),
-        open: coin.low_24h || coin.current_price * 0.97,
-        close: coin.current_price,
-        high: coin.high_24h || coin.current_price * 1.02,
-        low: coin.low_24h || coin.current_price * 0.97,
-        bullish: isBullish,
-        change: change,
-      };
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const normalizedSymbol = crypto.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const symbol = tradingViewSymbols[normalizedSymbol] ?? (normalizedSymbol ? `${normalizedSymbol}USDT` : "");
+  const chartUrl = useMemo(() => {
+    if (!symbol) return "";
+    const params = new URLSearchParams({
+      symbol: `BINANCE:${symbol}`,
+      interval: "60",
+      timezone: "Etc/UTC",
+      theme: "dark",
+      style: "1",
+      locale: "en",
+      toolbarbg: "0B1220",
+      enable_publishing: "false",
+      allow_symbol_change: "true",
+      hide_top_toolbar: "false",
+      hide_legend: "false",
+      save_image: "false",
+      withdateranges: "true",
+      studies: "Volume",
+      hideideas: "true"
     });
-  }, [prices]);
+    return `https://s.tradingview.com/widgetembed/?${params.toString()}`;
+  }, [symbol]);
 
-  if (loading) {
-    return (
-      <div className="rounded-2xl border border-border bg-card p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-foreground">Candlesticks</h3>
-          <span className="rounded bg-primary/20 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-            Loading...
-          </span>
-        </div>
-        <div className="h-48 flex items-center justify-center">
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-        </div>
-      </div>
-    );
-  }
+  // Reset iframe state when the selected asset changes.
+  useEffect(() => {
+    setLoaded(false);
+    setFailed(false);
+  }, [chartUrl]);
 
   return (
-    <div className="rounded-2xl border border-border bg-card p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="text-lg font-semibold text-foreground">Candlesticks</h3>
-        <div className="flex gap-2">
-          <button 
-            onClick={() => setViewMode("indicator")}
-            className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-              viewMode === "indicator" 
-                ? "bg-primary text-primary-foreground" 
-                : "bg-secondary text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Indicator
-          </button>
-          <button 
-            onClick={() => setViewMode("dashboard")}
-            className={`rounded-lg px-3 py-1 text-xs transition-colors ${
-              viewMode === "dashboard" 
-                ? "bg-primary text-primary-foreground" 
-                : "bg-secondary text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Dashboard
-          </button>
+    <section className="w-full min-w-0 overflow-hidden rounded-2xl border border-border bg-card p-3 sm:p-5">
+      <header className="mb-3 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="truncate text-base font-semibold sm:text-lg">TradingView · {crypto.toUpperCase()}</h3>
+          <p className="text-xs text-muted-foreground">Live exchange chart · 1 hour · Binance spot</p>
         </div>
-      </div>
-      <div className="h-48">
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={chartData}>
-            <XAxis
-              dataKey="name"
-              axisLine={false}
-              tickLine={false}
-              tick={{ fill: "hsl(215, 20%, 65%)", fontSize: 10 }}
+        <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-2 py-1 text-xs text-muted-foreground">
+          <Radio className="h-3 w-3" /> TradingView
+        </span>
+      </header>
+      {!symbol ? (
+        <div className="flex h-[360px] items-center justify-center gap-2 text-sm text-muted-foreground">
+          <AlertCircle className="h-5 w-5" /> No TradingView symbol is available for this asset.
+        </div>
+      ) : (
+        <div className="relative h-[360px] w-full overflow-hidden rounded-lg bg-background sm:h-[420px]">
+          {!loaded && !failed && <div className="absolute inset-0 z-[1] flex items-center justify-center text-sm text-muted-foreground">Loading live TradingView chart…</div>}
+          {failed ? (
+            <div className="flex h-full items-center justify-center gap-2 px-4 text-center text-sm text-muted-foreground">
+              <AlertCircle className="h-5 w-5 shrink-0" /> TradingView could not be reached. Check network access or WebView permissions.
+            </div>
+          ) : (
+            <iframe
+              key={chartUrl}
+              title={`TradingView live candlestick chart for ${crypto.toUpperCase()}`}
+              src={chartUrl}
+              className="absolute inset-0 h-full w-full border-0"
+              allow="fullscreen"
+              loading="eager"
+              referrerPolicy="strict-origin-when-cross-origin"
+              onLoad={() => setLoaded(true)}
+              onError={() => setFailed(true)}
             />
-            <YAxis hide />
-            <Tooltip
-              contentStyle={{
-                backgroundColor: "hsl(222, 47%, 8%)",
-                border: "1px solid hsl(222, 47%, 18%)",
-                borderRadius: "8px",
-                color: "hsl(210, 40%, 98%)",
-              }}
-              formatter={(value: number, name: string) => {
-                if (name === "close") return [`$${value.toLocaleString()}`, "Price"];
-                return [value, name];
-              }}
-              labelStyle={{ color: "hsl(215, 20%, 65%)" }}
-            />
-            <Bar 
-              dataKey="close" 
-              radius={[4, 4, 0, 0]}
-              isAnimationActive={false}
-            >
-              {chartData.map((entry, index) => (
-                <Cell
-                  key={`cell-${index}`}
-                  fill={entry.bullish ? "hsl(142, 76%, 46%)" : "hsl(0, 84%, 60%)"}
-                />
-              ))}
-            </Bar>
-          </ComposedChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
+          )}
+        </div>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">Chart provided by TradingView. Market data and symbol availability are controlled by TradingView.</p>
+    </section>
   );
 };
 

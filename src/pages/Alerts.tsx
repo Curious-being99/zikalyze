@@ -22,7 +22,8 @@ import { usePriceData } from "@/contexts/PriceDataContext";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useCurrency } from "@/hooks/useCurrency";
 import { useDashboardLoading } from "@/hooks/useDashboardLoading";
-import { supabase } from "@/integrations/supabase/client";
+import { clearTriggeredPriceAlerts, readTriggeredPriceAlerts } from "@/hooks/usePriceAlerts";
+import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import GenericDashboardSkeleton from "@/components/dashboard/GenericDashboardSkeleton";
 import { SESSION_STORAGE_KEYS } from "@/constants/storage";
@@ -60,6 +61,7 @@ const Alerts = () => {
   const [alertToDelete, setAlertToDelete] = useState<{ id: string; symbol: string } | null>(null);
   const [clearHistoryDialogOpen, setClearHistoryDialogOpen] = useState(false);
   const { t } = useTranslation();
+  const { user } = useAuth();
   
   // Track last alert check time to throttle checks
   const lastAlertCheckRef = useRef<number>(0);
@@ -82,36 +84,12 @@ const Alerts = () => {
     await Promise.all([refetch(), refetchPrices()]);
   }, [refetch, refetchPrices]);
 
-  // Fetch triggered alerts history
+  // Triggered history is stored locally and scoped to the active wallet.
   useEffect(() => {
-    const fetchTriggeredAlerts = async () => {
-      try {
-        const { data, error } = await supabase
-          .from("price_alerts")
-          .select("*")
-          .eq("is_triggered", true)
-          .order("triggered_at", { ascending: false })
-          .limit(50);
-
-        if (error) {
-          console.error("Error fetching triggered alerts:", error);
-          return;
-        }
-
-        const typedData = (data || []).map((item) => ({
-          ...item,
-          condition: item.condition as "above" | "below",
-        }));
-        setTriggeredAlerts(typedData);
-      } catch (err) {
-        console.error("Error:", err);
-      } finally {
-        setHistoryLoading(false);
-      }
-    };
-
-    fetchTriggeredAlerts();
-  }, []);
+    if (user?.id) setTriggeredAlerts(readTriggeredPriceAlerts(user.id));
+    else setTriggeredAlerts([]);
+    setHistoryLoading(false);
+  }, [user?.id]);
 
   const handleOpenDeleteDialog = (alertId: string, symbol: string) => {
     setAlertToDelete({ id: alertId, symbol });
@@ -135,23 +113,9 @@ const Alerts = () => {
   };
 
   const handleConfirmClearHistory = async () => {
-    try {
-      const { error } = await supabase
-        .from("price_alerts")
-        .delete()
-        .eq("is_triggered", true);
-
-      if (error) {
-        console.error("Error clearing history:", error);
-        setClearHistoryDialogOpen(false);
-        return;
-      }
-
-      setTriggeredAlerts([]);
-      toast.info("Alert history cleared");
-    } catch (err) {
-      console.error("Error:", err);
-    }
+    if (user?.id) clearTriggeredPriceAlerts(user.id);
+    setTriggeredAlerts([]);
+    toast.info("Alert history cleared from this device");
     setClearHistoryDialogOpen(false);
   };
 

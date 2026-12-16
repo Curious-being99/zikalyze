@@ -6,7 +6,6 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
 import { z } from "zod";
 
 const contactSchema = z.object({
@@ -57,14 +56,12 @@ const Contact = () => {
     setIsSubmitting(true);
 
     try {
-      const { data, error } = await supabase.functions.invoke("send-contact-email", {
-        body: result.data,
-      });
+      const { name, email, subject, message } = result.data;
+      const body = "From: " + name + " <" + email + ">\n\n" + message;
+      const mailto = "mailto:privacyzikalyze@gmail.com?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+      window.location.href = mailto;
+      toast.info("Your email app is opening. Send the message there to complete delivery.");
 
-      if (error) throw error;
-
-      setIsSubmitted(true);
-      toast.success("Message sent! We'll get back to you as soon as possible.");
     } catch (error) {
       console.error("Contact form error:", error);
       toast.error("Failed to send message. Please try again later or email us directly.");

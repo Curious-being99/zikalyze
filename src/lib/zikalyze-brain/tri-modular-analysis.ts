@@ -66,103 +66,77 @@ export function analyzeLayerAlpha(
   change: number,
   chartData?: ChartTrendInput
 ): LayerAlphaResult {
-  const range = high24h - low24h;
-  const pricePosition = range > 0 ? ((price - low24h) / range) * 100 : 50;
-  
-  // Calculate Fibonacci levels
-  const fib618 = low24h + range * 0.618;
-  const fib500 = low24h + range * 0.500;
-  const fib382 = low24h + range * 0.382;
-  const fib236 = low24h + range * 0.236;
-  const fib786 = low24h + range * 0.786;
-  
-  // Identify Order Blocks (simplified — last significant candle before move)
+  const candles = chartData?.candles ?? [];
+  const valid = chartData?.isLive === true && candles.length >= 50 && candles.every(k =>
+    Number.isFinite(k.open) && Number.isFinite(k.high) && Number.isFinite(k.low) &&
+    Number.isFinite(k.close) && k.open > 0 && k.low > 0 &&
+    k.high >= Math.max(k.open, k.close) && k.low <= Math.min(k.open, k.close)
+  );
+  if (!valid) return {
+    signal: '⚪ NEUTRAL', orderBlocks: [], liquidityVoids: [], fibLevels: [],
+    timeframe4H: { trend: 'UNAVAILABLE', structure: 'Insufficient fresh OHLC data' },
+    timeframe15M: { trend: 'UNAVAILABLE', structure: 'Insufficient fresh OHLC data' },
+    priceActionBias: 'NEUTRAL', confidence: 0
+  };
+
+  const sample = candles.slice(-200);
+  const high = Math.max(...sample.map(k => k.high));
+  const low = Math.min(...sample.map(k => k.low));
+  const range = high - low;
+  if (!Number.isFinite(range) || range <= 0) return {
+    signal: '⚪ NEUTRAL', orderBlocks: [], liquidityVoids: [], fibLevels: [],
+    timeframe4H: { trend: 'UNAVAILABLE', structure: 'Invalid candle range' },
+    timeframe15M: { trend: 'UNAVAILABLE', structure: 'Invalid candle range' },
+    priceActionBias: 'NEUTRAL', confidence: 0
+  };
+
   const orderBlocks: LayerAlphaResult['orderBlocks'] = [];
-  
-  // Bullish OB below current price (demand zone)
-  if (pricePosition > 30) {
-    orderBlocks.push({
-      type: 'BULLISH',
-      level: low24h + range * 0.25,
-      strength: Math.min(100, 50 + (pricePosition - 30))
-    });
+  for (let i = Math.max(0, sample.length - 100); i < sample.length - 2; i++) {
+    const origin = sample[i], first = sample[i + 1], second = sample[i + 2];
+    const bullish = origin.close < origin.open && first.close > origin.high &&
+      second.close > first.close && (second.close - origin.low) / origin.low >= 0.01;
+    const bearish = origin.close > origin.open && first.close < origin.low &&
+      second.close < first.close && (origin.high - second.close) / origin.high >= 0.01;
+    if (bullish) orderBlocks.push({ type: 'BULLISH', level: (origin.open + origin.low) / 2,
+      strength: Math.min(100, 50 + ((second.close - origin.low) / origin.low) * 500) });
+    if (bearish) orderBlocks.push({ type: 'BEARISH', level: (origin.open + origin.high) / 2,
+      strength: Math.min(100, 50 + ((origin.high - second.close) / origin.high) * 500) });
   }
-  
-  // Bearish OB above current price (supply zone)
-  if (pricePosition < 70) {
-    orderBlocks.push({
-      type: 'BEARISH',
-      level: high24h - range * 0.25,
-      strength: Math.min(100, 50 + (70 - pricePosition))
-    });
+
+  const swingHighs: Array<{level:number; touches:number}> = [];
+  const swingLows: Array<{level:number; touches:number}> = [];
+  for (let i = 2; i < sample.length - 2; i++) {
+    const k = sample[i];
+    if (k.high > sample[i-1].high && k.high > sample[i-2].high &&
+        k.high > sample[i+1].high && k.high > sample[i+2].high) {
+      const match = swingHighs.find(x => Math.abs(x.level-k.high)/k.high <= 0.002);
+      if (match) match.touches++; else swingHighs.push({level:k.high,touches:1});
+    }
+    if (k.low < sample[i-1].low && k.low < sample[i-2].low &&
+        k.low < sample[i+1].low && k.low < sample[i+2].low) {
+      const match = swingLows.find(x => Math.abs(x.level-k.low)/k.low <= 0.002);
+      if (match) match.touches++; else swingLows.push({level:k.low,touches:1});
+    }
   }
-  
-  // Identify Liquidity Voids (BSL = Buy Side Liquidity, SSL = Sell Side Liquidity)
-  const liquidityVoids: LayerAlphaResult['liquidityVoids'] = [];
-  
-  // BSL above highs (stop losses for shorts)
-  liquidityVoids.push({ type: 'BSL', level: high24h * 1.005 });
-  
-  // SSL below lows (stop losses for longs)
-  liquidityVoids.push({ type: 'SSL', level: low24h * 0.995 });
-  
-  // Fibonacci levels with significance
-  const fibLevels: LayerAlphaResult['fibLevels'] = [
-    { level: '0.786', price: fib786, significance: price > fib786 ? 'HIGH' : 'MEDIUM' },
-    { level: '0.618', price: fib618, significance: 'HIGH' },
-    { level: '0.500', price: fib500, significance: 'MEDIUM' },
-    { level: '0.382', price: fib382, significance: 'HIGH' },
-    { level: '0.236', price: fib236, significance: 'MEDIUM' }
+  const liquidityVoids: LayerAlphaResult['liquidityVoids'] = [
+    ...swingHighs.filter(x => x.touches >= 2 && x.level > price).map(x => ({type:'BSL' as const,level:x.level})),
+    ...swingLows.filter(x => x.touches >= 2 && x.level < price).map(x => ({type:'SSL' as const,level:x.level}))
   ];
-  
-  // 4H and 15M timeframe analysis
-  const trend4H = change > 2 ? 'BULLISH' : change < -2 ? 'BEARISH' : 'RANGING';
-  const structure4H = chartData?.higherHighs && chartData?.higherLows 
-    ? 'Higher Highs, Higher Lows' 
-    : chartData?.lowerHighs && chartData?.lowerLows
-      ? 'Lower Highs, Lower Lows'
-      : 'Consolidation';
-  
-  const trend15M = pricePosition > 60 ? 'BULLISH' : pricePosition < 40 ? 'BEARISH' : 'RANGING';
-  const structure15M = price > fib500 ? 'Above Equilibrium' : 'Below Equilibrium';
-  
-  // Determine price action bias based on ICT/SMC
-  let priceActionBias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
-  let confidence = 50;
-  
-  if (price < fib382 && change < -2) {
-    // Price in discount zone + bearish momentum
-    priceActionBias = 'BEARISH';
-    confidence = 60 + Math.min(30, Math.abs(change) * 3);
-  } else if (price > fib618 && change > 2) {
-    // Price in premium zone + bullish momentum
-    priceActionBias = 'BULLISH';
-    confidence = 60 + Math.min(30, Math.abs(change) * 3);
-  } else if (price < fib500 && chartData?.trend24h === 'BEARISH') {
-    priceActionBias = 'BEARISH';
-    confidence = 55 + Math.min(25, Math.abs(change) * 2);
-  } else if (price > fib500 && chartData?.trend24h === 'BULLISH') {
-    priceActionBias = 'BULLISH';
-    confidence = 55 + Math.min(25, Math.abs(change) * 2);
-  } else {
-    priceActionBias = 'NEUTRAL';
-    confidence = 40;
-  }
-  
-  // Generate signal
-  const signal = priceActionBias === 'BULLISH' ? '🟢 LONG' 
-    : priceActionBias === 'BEARISH' ? '🔴 SHORT' 
-    : '⚪ NEUTRAL';
-  
+  const fibLevels: LayerAlphaResult['fibLevels'] = [
+    {level:'0.786',price:low+range*0.786,significance:'MEDIUM'},
+    {level:'0.618',price:low+range*0.618,significance:'HIGH'},
+    {level:'0.500',price:low+range*0.500,significance:'MEDIUM'},
+    {level:'0.382',price:low+range*0.382,significance:'HIGH'},
+    {level:'0.236',price:low+range*0.236,significance:'MEDIUM'}
+  ];
+  const bias = chartData!.trend24h;
+  const structure = chartData!.higherHighs && chartData!.higherLows ? 'Higher Highs / Higher Lows'
+    : chartData!.lowerHighs && chartData!.lowerLows ? 'Lower Highs / Lower Lows' : 'No confirmed swing sequence';
   return {
-    signal: signal as LayerAlphaResult['signal'],
-    orderBlocks,
-    liquidityVoids,
-    fibLevels,
-    timeframe4H: { trend: trend4H, structure: structure4H },
-    timeframe15M: { trend: trend15M, structure: structure15M },
-    priceActionBias,
-    confidence: Math.min(95, confidence)
+    signal: bias === 'BULLISH' ? '🟢 LONG' : bias === 'BEARISH' ? '🔴 SHORT' : '⚪ NEUTRAL',
+    orderBlocks: orderBlocks.slice(-8), liquidityVoids: liquidityVoids.slice(-8), fibLevels,
+    timeframe4H: {trend:bias,structure}, timeframe15M: {trend:bias,structure},
+    priceActionBias:bias, confidence:chartData!.trendStrength
   };
 }
 
@@ -179,8 +153,10 @@ export function analyzeLayerBeta(
   chartData?: ChartTrendInput,
   fearGreedValue?: number
 ): LayerBetaResult {
-  // RSI Analysis
-  const rsi = chartData?.rsi || 50;
+  if (!chartData?.isLive || chartData.candles.length < 50 || !Number.isFinite(chartData.rsi)) {
+    return { signal: '⚪ NEUTRAL', rsiAnalysis: { value: 0, condition: 'NEUTRAL' }, macdAnalysis: { histogram: 0, signal: 'Unavailable', momentum: 'NEUTRAL' }, hiddenCorrelations: ['Insufficient fresh OHLC data'], fearGreedComparison: { current: null, historicalExtremeFear: HISTORICAL_EXTREME_FEAR_LEVEL, similarity: 0 }, marketPhase: 'NEUTRAL', reversalProbability: 0, confidence: 0 };
+  }
+  const rsi = chartData.rsi;
   const rsiCondition: 'OVERBOUGHT' | 'OVERSOLD' | 'NEUTRAL' = 
     rsi > 70 ? 'OVERBOUGHT' : rsi < 30 ? 'OVERSOLD' : 'NEUTRAL';
   
@@ -217,19 +193,19 @@ export function analyzeLayerBeta(
   }
   
   // Fear & Greed comparison with historical extremes
-  const currentFearGreed = fearGreedValue || 50;
-  const similarity = 100 - Math.abs(currentFearGreed - HISTORICAL_EXTREME_FEAR_LEVEL);
+  const currentFearGreed = fearGreedValue;
+  const similarity = currentFearGreed === undefined ? 0 : 100 - Math.abs(currentFearGreed - HISTORICAL_EXTREME_FEAR_LEVEL);
   
   // Market Phase Detection
   let marketPhase: LayerBetaResult['marketPhase'];
   
-  if (currentFearGreed <= 20 && change < -3) {
+  if (currentFearGreed !== undefined && currentFearGreed <= 20 && change < -3) {
     marketPhase = 'CAPITULATION';
-  } else if (currentFearGreed <= 35 && rsi < 40) {
+  } else if (currentFearGreed !== undefined && currentFearGreed <= 35 && rsi < 40) {
     marketPhase = 'ACCUMULATION';
-  } else if (currentFearGreed >= 75 && change > 3) {
+  } else if (currentFearGreed !== undefined && currentFearGreed >= 75 && change > 3) {
     marketPhase = 'EUPHORIA';
-  } else if (currentFearGreed >= 55 && rsi > 60 && change < 0) {
+  } else if (currentFearGreed !== undefined && currentFearGreed >= 55 && rsi > 60 && change < 0) {
     marketPhase = 'DISTRIBUTION';
   } else {
     marketPhase = 'NEUTRAL';

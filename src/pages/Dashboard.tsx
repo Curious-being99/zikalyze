@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import ErrorBoundary, { ChartErrorFallback, MinimalErrorFallback } from "@/components/ErrorBoundary";
 
 // Lazy load heavy chart components to reduce initial bundle
-const PriceChart = lazy(() => import("@/components/dashboard/PriceChart"));
+const CandlestickChart = lazy(() => import("@/components/dashboard/CandlestickChart"));
 const VolumeChart = lazy(() => import("@/components/dashboard/VolumeChart"));
 const AIMetrics = lazy(() => import("@/components/dashboard/AIMetrics"));
 const AIAnalyzer = lazy(() => import("@/components/dashboard/AIAnalyzer"));
@@ -192,13 +192,13 @@ const Dashboard = () => {
             </ErrorBoundary>
           </div>
 
-          {/* AI Analyzer & Sentiment Analysis Grid */}
+          {/* AI Analyzer & Sentiment Analysis Grid — restored to main layout position */}
           <div className={`grid gap-4 md:gap-6 lg:grid-cols-2${isRevealing ? ' card-reveal' : ''}`} style={isRevealing ? { animationDelay: '0.35s' } : undefined}>
             <ErrorBoundary componentName="AI Analyzer" fallback={<ChartErrorFallback />}>
               <Suspense fallback={<ChartSkeleton />}>
-                <AIAnalyzer 
-                  crypto={selectedCrypto} 
-                  price={selected.price} 
+                <AIAnalyzer
+                  crypto={selectedCrypto}
+                  price={selected.price}
                   change={selected.change}
                   high24h={liveData?.high_24h}
                   low24h={liveData?.low_24h}
@@ -224,7 +224,7 @@ const Dashboard = () => {
             <div className="lg:col-span-2 space-y-4 md:space-y-6">
               <ErrorBoundary componentName="Price Chart" fallback={<ChartErrorFallback />}>
                 <Suspense fallback={<ChartSkeleton />}>
-                  <PriceChart crypto={selectedCrypto} coinGeckoId={liveData?.id} change24h={selected.change} />
+                  <CandlestickChart crypto={selectedCrypto} />
                 </Suspense>
               </ErrorBoundary>
               <ErrorBoundary componentName="Volume Chart" fallback={<ChartErrorFallback />}>

@@ -17,7 +17,7 @@ import { detectVolumeSpike, getVolumeSpikeFlag } from './volume-analysis';
 import { analyzeInstitutionalVsRetail, generateIfThenScenarios } from './institutional-analysis';
 import { estimateOnChainMetrics, estimateETFFlowData } from './on-chain-estimator';
 import { analyzeMarketStructure, generatePrecisionEntry, calculateFinalBias, performTopDownAnalysis, calculateADX, calculateRegimeWeightedConsensus } from './technical-analysis';
-import { hybridConfirmation } from './neural-engine';
+import { hybridConfirmation, neuralEngine } from './neural-engine';
 import { performTriModularAnalysis, formatTriModularOutput, generateSimplifiedSummary } from './tri-modular-analysis';
 
 // Re-export chart API for direct access to chart data
@@ -117,8 +117,8 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
     crypto,
     price,
     change,
-    high24h = price * 1.02,
-    low24h = price * 0.98,
+    high24h = price,
+    low24h = price,
     volume = 0,
     language = 'en',
     isLiveData = false,
@@ -132,17 +132,19 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const t = getTranslations(language);
   const trendEmoji = change >= 0 ? '📈' : '📉';
 
-  // Use provided on-chain data (real) or estimate (fallback)
-  // Mark source clearly for transparency
-  const hasRealOnChain = !!onChainData && onChainData.source !== 'derived-deterministic' && onChainData.source !== 'derived';
-  const hasRealChartData = !!chartTrendData && chartTrendData.isLive && chartTrendData.candles.length >= 10;
-  const hasRealMultiTfData = !!multiTimeframeData && (multiTimeframeData['1h'] !== null || multiTimeframeData['4h'] !== null);
+  // Use only externally supplied on-chain evidence; unavailable metrics remain unavailable.
+  const hasRealOnChain = !!onChainData && !['derived-deterministic', 'derived', 'unavailable'].includes(onChainData.source);
+  const latestCandle = chartTrendData?.candles[chartTrendData.candles.length - 1];
+  const hasFreshOHLC = !!chartTrendData?.isLive && chartTrendData.candles.length >= 50 &&
+    !!latestCandle && Date.now() - latestCandle.timestamp >= 0 && Date.now() - latestCandle.timestamp <= 2 * 60 * 60 * 1000;
+  const hasRealChartData = hasFreshOHLC;
+  const hasRealMultiTfData = !!multiTimeframeData && [multiTimeframeData['15m'], multiTimeframeData['1h'], multiTimeframeData['4h'], multiTimeframeData['1d']].every(frame => frame?.isLive === true);
   
   const onChainMetrics: OnChainMetrics = onChainData || estimateOnChainMetrics(crypto, price, change);
-  const etfFlowData: ETFFlowData | null = estimateETFFlowData(price, change, crypto);
+  const etfFlowData: ETFFlowData | null = null; // No verified ETF-flow provider is connected.
   
   // Log data sources for debugging - helps identify when using derived vs real data
-  console.log(`[AI Brain] Data sources — On-chain: ${hasRealOnChain ? onChainData?.source : 'DERIVED'}, Chart: ${hasRealChartData ? 'REAL' : 'DERIVED'}, Multi-TF: ${hasRealMultiTfData ? 'REAL' : 'DERIVED'}, Live price: ${isLiveData}`);
+  console.log(`[AI Brain] Data sources — On-chain: ${hasRealOnChain ? onChainData?.source : 'UNAVAILABLE'}, Chart: ${hasRealChartData ? 'LIVE' : 'UNAVAILABLE'}, Multi-TF: ${hasRealMultiTfData ? 'LIVE' : 'UNAVAILABLE'}, Live price: ${isLiveData}`);
 
   // Get macro catalysts with countdown
   const macroCatalysts = getUpcomingMacroCatalysts();
@@ -169,9 +171,13 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   };
 
   // Detect volume spikes
-  const avgVolume = volume * 0.85;
+  // Observed like-for-like candle volume baseline only.
+  const candleVolumes = chartTrendData?.isLive ? chartTrendData.candles.map(c => c.volume).filter(v => Number.isFinite(v) && v > 0) : [];
+  const priorVolumes = candleVolumes.slice(-21, -1);
+  const avgVolume = priorVolumes.length >= 5 ? priorVolumes.reduce((sum, v) => sum + v, 0) / priorVolumes.length : 0;
+  const comparableVolume = candleVolumes.length ? candleVolumes[candleVolumes.length - 1] : 0;
   const volumeSpike = detectVolumeSpike({
-    currentVolume: volume,
+    currentVolume: comparableVolume,
     avgVolume24h: avgVolume,
     priceChange: change,
     price,
@@ -181,13 +187,15 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const volumeSpikeFlag = getVolumeSpikeFlag(volumeSpike);
 
   // Calculate price position in range
-  const range = high24h - low24h;
-  const pricePosition = range > 0 ? ((price - low24h) / range) * 100 : 50;
+  const candleHigh = hasFreshOHLC ? Math.max(...chartTrendData!.candles.slice(-50).map(c => c.high)) : 0;
+  const candleLow = hasFreshOHLC ? Math.min(...chartTrendData!.candles.slice(-50).map(c => c.low)) : 0;
+  const range = hasFreshOHLC ? candleHigh - candleLow : 0;
+  const pricePosition = range > 0 ? ((price - candleLow) / range) * 100 : Number.NaN;
 
   // Get sentiment values
-  const fearGreed = sentimentData?.fearGreed?.value ?? 50;
-  const socialSentiment = sentimentData?.social?.overall?.score ?? 50;
-  const fearGreedVisual = getFearGreedVisual(fearGreed);
+  const fearGreed = sentimentData?.fearGreed?.value;
+  const socialSentiment = sentimentData?.social?.overall?.score;
+  const fearGreedVisual = fearGreed === undefined ? null : getFearGreedVisual(fearGreed);
 
   // Institutional vs Retail analysis
   const institutionalVsRetail = analyzeInstitutionalVsRetail({
@@ -200,7 +208,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   });
 
   // Top-down multi-timeframe analysis — now with REAL chart data AND multi-TF
-  const topDownAnalysis = performTopDownAnalysis(price, high24h, low24h, change, chartTrendData, multiTimeframeData);
+  const topDownAnalysis = performTopDownAnalysis(price, candleHigh, candleLow, change, hasFreshOHLC ? chartTrendData : undefined, hasFreshOHLC ? multiTimeframeData : undefined);
   
   // Log chart data usage for debugging
   if (chartTrendData?.isLive) {
@@ -223,7 +231,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const { bias: rawBias, confidence: rawConfidence, insights } = calculateFinalBias({
     priceChange: change,
     pricePosition,
-    volumeStrength: volumeSpike.isSpike ? 'HIGH' : volume > avgVolume ? 'MODERATE' : 'LOW',
+    volumeStrength: avgVolume > 0 ? (volumeSpike.isSpike ? 'HIGH' : comparableVolume > avgVolume ? 'MODERATE' : 'LOW') : 'LOW',
     fearGreed,
     institutionalBias: institutionalVsRetail.institutionalBias,
     onChainTrend: onChainMetrics.exchangeNetFlow.trend
@@ -253,16 +261,19 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   let confidence: number;
   
   // Map technical direction to bias
-  if (topDownAnalysis.tradeableDirection === 'LONG') {
+  if (!hasFreshOHLC || !topDownAnalysis) {
+    bias = 'NEUTRAL';
+    confidence = 0;
+  } else if (hasFreshOHLC && topDownAnalysis.tradeableDirection === 'LONG') {
     bias = 'LONG';
-  } else if (topDownAnalysis.tradeableDirection === 'SHORT') {
+  } else if (hasFreshOHLC && topDownAnalysis.tradeableDirection === 'SHORT') {
     bias = 'SHORT';
   } else {
     bias = 'NEUTRAL';
   }
   
   // Calculate confidence based on confluence + fundamental alignment
-  const confluenceBase = topDownAnalysis.confluenceScore;
+  const confluenceBase = topDownAnalysis?.confluenceScore ?? 0;
   const fundamentalAlignment = (rawBias === 'LONG' && bias === 'LONG') || (rawBias === 'SHORT' && bias === 'SHORT');
   const fundamentalConflict = (rawBias === 'LONG' && bias === 'SHORT') || (rawBias === 'SHORT' && bias === 'LONG');
   
@@ -281,19 +292,21 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   }
   
   // Clamp final confidence — lower ceiling for epistemic humility
-  confidence = Math.max(35, Math.min(78, confidence));
+  confidence = hasFreshOHLC ? Math.max(35, Math.min(78, confidence)) : 0;
+  if (!hasFreshOHLC) bias = 'NEUTRAL';
 
   // Market structure
-  const structure = analyzeMarketStructure(price, high24h, low24h, change);
+  const structure = analyzeMarketStructure(price, high24h, low24h, change, chartTrendData?.candles || []);
 
   // Generate TIGHT precision entry zones
   const precisionEntry = generatePrecisionEntry(
     price,
-    high24h,
-    low24h,
+    candleHigh,
+    candleLow,
     change,
     bias,
-    volumeSpike.isSpike ? 'HIGH' : 'MODERATE'
+    volumeSpike.isSpike ? 'HIGH' : 'MODERATE',
+    hasFreshOHLC ? chartTrendData!.candles : []
   );
   
   // Create tighter zone with PROPER range (never same value)
@@ -309,30 +322,13 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   };
   const decimals = getDecimalPlaces(price);
   
-  // Ensure minimum spread of 2% of price, never same value
-  const minSpread = price * 0.02;
-  const tightRange = Math.max(minSpread, range * 0.15);
-  const entryMid = bias === 'LONG' 
-    ? low24h + range * 0.25 
-    : bias === 'SHORT'
-      ? high24h - range * 0.25
-      : price; // NEUTRAL uses current price as mid
-  const tightZoneLow = entryMid - tightRange / 2;
-  const tightZoneHigh = entryMid + tightRange / 2;
-  const tightZone = `$${tightZoneLow.toFixed(decimals)} – $${tightZoneHigh.toFixed(decimals)}`;
-
-  // Generate scenarios
-  const keySupport = low24h + range * 0.15;
-  const keyResistance = high24h - range * 0.15;
-  const scenarios = generateIfThenScenarios({
-    price,
-    high: high24h,
-    low: low24h,
-    bias,
-    keySupport,
-    keyResistance
-  });
-
+  // Entry and scenario levels must come from validated OHLC candle history.
+  const tightZone = hasFreshOHLC ? precisionEntry.zone : 'Unavailable — waiting for fresh OHLC candles';
+  const keySupport = hasFreshOHLC ? candleLow : 0;
+  const keyResistance = hasFreshOHLC ? candleHigh : 0;
+  const scenarios = hasFreshOHLC ? generateIfThenScenarios({
+    price, high: candleHigh, low: candleLow, bias, keySupport, keyResistance
+  }) : [];
   // Build KEY insights — BIAS-ALIGNED only (no contradictions)
   const keyInsights: string[] = [];
   
@@ -446,7 +442,7 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   const timingBonus = precisionEntry.timing === 'NOW' ? 6 : precisionEntry.timing === 'WAIT_PULLBACK' ? 3 : 0;
   const biasBonus = bias !== 'NEUTRAL' ? 4 : 0;
   const volumeBonus = volumeSpike.isSpike && volumeSpike.magnitude === 'HIGH' ? 3 : volumeSpike.isSpike ? 1 : 0;
-  const successProb = Math.min(72, 38 + confluenceBonus + timingBonus + biasBonus + volumeBonus);
+  const successProb = 0; // No statistically validated win-probability model is connected.
   const probBar = createBar(successProb, 100, '▓', '░', 12);
   
   // Qualitative description based on probability tier (more measured language)
@@ -513,34 +509,38 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
   // 🧠 HYBRID CONFIRMATION — Algorithm + Neural Network Combined
   // ═══════════════════════════════════════════════════════════════════════════
   // Build feature vector for neural network (20 features matching neural-engine.ts)
-  // When real chart data unavailable, we estimate values to ensure neural network always runs
+  // Missing market history is represented as unavailable, never fabricated.
   const BIAS_DISPLAY_WIDTH = 7; // Padding for bias string alignment (longest: 'NEUTRAL')
   const featureVector: number[] = [
     price,                                        // 1: Current price
     price * (1 - change / 100),                   // 2: Reconstructed price 24h ago from known change
-    price * 0.99,                                 // 3: Estimated price ~10 periods ago (fallback when no historical data)
-    price * 0.98,                                 // 4: Estimated price ~20 periods ago (fallback when no historical data)
+    chartTrendData?.candles?.at(-11)?.close ?? 0, // 3: Actual close 10 candles ago, otherwise unavailable
+    chartTrendData?.candles?.at(-21)?.close ?? 0, // 4: Actual close 20 candles ago, otherwise unavailable
     change,                                       // 5: 24h change %
     (pricePosition - 50) / 5,                     // 6: Normalized position deviation from midpoint (-10 to +10 range)
-    Math.abs(change) * 0.5,                       // 7: Estimated short-term volatility proxy (half of 24h magnitude)
+    chartTrendData?.candles?.length ? Math.abs(chartTrendData.ema9 - chartTrendData.ema21) / price * 100 : 0, // 7: Observed EMA spread proxy
     Math.abs(high24h - low24h) / price * 100,     // 8: Daily range as % of price (volatility)
     chartTrendData?.rsi || 50,                    // 9: RSI (50 = neutral when unavailable)
     chartTrendData?.ema9 ? (chartTrendData.ema9 / price - 1) * 100 : 0,  // 10: EMA9 deviation from price %
     chartTrendData?.ema21 ? (chartTrendData.ema21 / price - 1) * 100 : 0, // 11: EMA21 deviation from price %
     chartTrendData ? (chartTrendData.ema9 - chartTrendData.ema21) / price * 100 : 0, // 12: MACD signal proxy
-    volume > 0 && avgVolume > 0 ? volume / avgVolume : 1, // 13: Volume ratio vs average
-    volumeSpike.isSpike ? 1.5 : 1,                // 14: Volume trend multiplier
-    Math.log(volume + 1),                         // 15: Log-scaled current volume
-    Math.log(avgVolume + 1),                      // 16: Log-scaled average volume
+    avgVolume > 0 ? comparableVolume / avgVolume : 0, // 13: Candle volume ratio; zero means unavailable
+    volumeSpike.isSpike ? 1.5 : 0,                // 14: Observed volume-spike marker
+    Math.log(comparableVolume + 1),                // 15: Latest candle volume
+    Math.log(avgVolume + 1),                      // 16: Prior candle average
     pricePosition,                                // 17: Price position in 24h range (0-100%)
-    high24h,                                      // 18: 24h high price
-    low24h,                                       // 19: 24h low price
-    (high24h - low24h) * 0.1                      // 20: ATR proxy (10% of daily range)
+    chartTrendData?.candles?.length ? high24h : 0, // 18: Live chart high or unavailable
+    chartTrendData?.candles?.length ? low24h : 0,  // 19: Live chart low or unavailable
+    chartTrendData?.candles?.length ? (high24h - low24h) * 0.1 : 0 // 20: range proxy, not ATR
   ];
 
-  // Get hybrid confirmation using both algorithm and neural network
+  // Resolve due per-asset forward samples with the newly observed live price.
+  // New samples are recorded once per 4h horizon and labelled only later.
+  neuralEngine.neuralNetwork.validatePendingPredictions(crypto, price);
   const algorithmResult = { bias, confidence };
-  const hybridResult = hybridConfirmation.getConfirmation(algorithmResult, featureVector);
+  const hybridResult = hybridConfirmation.getConfirmation(
+    algorithmResult, featureVector, undefined, crypto, true
+  );
   
   // ═══════════════════════════════════════════════════════════════════════════
   // 📊 REGIME-WEIGHTED CONSENSUS — ADX-Based Algorithm vs Neural Network Weighting
@@ -771,26 +771,26 @@ export function runClientSideAnalysis(input: AnalysisInput): AnalysisResult {
 
 💰 $${price.toFixed(decimals)}  │  24h: $${low24h.toFixed(decimals)} → $${high24h.toFixed(decimals)}
 ${historicalContext}
-${volumeSpike.isSpike ? `📊 VOLUME SPIKE: +${volumeSpike.percentageAboveAvg.toFixed(0)}% above avg (${volumeSpike.magnitude}) [Spot via aggregator]\n` : ''}📈 Volume: ${volume > avgVolume ? `+${((volume / avgVolume - 1) * 100).toFixed(0)}% above` : volume < avgVolume * 0.8 ? `${((1 - volume / avgVolume) * 100).toFixed(0)}% below` : 'near'} baseline | Futures OI ${change > 2 ? 'rising (longs building)' : change < -2 ? 'declining (shorts closing)' : 'stable'}
-   └─ Benchmark: Estimated baseline • Volume ratio: ${(volume / avgVolume).toFixed(2)}x
+📈 Volume: ${avgVolume > 0 ? (comparableVolume / avgVolume).toFixed(2) + 'x prior candle average' : 'Unavailable — insufficient candle history'} | Futures OI unavailable
+   └─ Benchmark: ${avgVolume > 0 ? 'Prior 20 candle average' : 'No verified volume baseline'}
 ┌─────────────────────────────────────────────────┐
 │  🎯 VERDICT: ${bias === 'LONG' ? (confidence >= 68 ? '🟢 Favoring Bullish' : confidence >= 55 ? '🟢 Leaning Bullish' : '🟢 Slight Bull Tilt') : bias === 'SHORT' ? (confidence >= 68 ? '🔴 Favoring Bearish' : confidence >= 55 ? '🔴 Leaning Bearish' : '🔴 Slight Bear Tilt') : '⚪ NEUTRAL'}  │  Confidence: ${confidence.toFixed(0)}%
 └─────────────────────────────────────────────────┘
 
 ━━━ 📊 MARKET PULSE (Current Market Sentiment) ━━━━━━━━━
 
-😊 Fear & Greed: [${fearGreedVisual.bar}] ${fearGreed} ${fearGreedVisual.emoji} ${fearGreedVisual.label}
+${fearGreedVisual ? `😊 Fear & Greed: [${fearGreedVisual.bar}] ${fearGreed} ${fearGreedVisual.emoji} ${fearGreedVisual.label}` : 'Fear & Greed: Unavailable — no verified provider data'}
    └─ Measures overall market emotion (0=Extreme Fear, 100=Extreme Greed)
-   └─ Source: Alternative.me (24h)
+   └─ Source: ${sentimentData?.fearGreed?.isLive ? 'Live sentiment feed' : 'Sentiment unavailable — neutral placeholder not used as evidence'}
 🐋 Whale Activity: ${getWhaleVisual(onChainMetrics.whaleActivity.netFlow, onChainMetrics.whaleActivity.buying, onChainMetrics.whaleActivity.selling)}
-   └─ Tracks large investor movements (whales = holders of >$1M)
-   └─ Net: ${onChainMetrics.whaleActivity.netFlow} ${onChainMetrics.whaleActivity.source === 'whale-alert' ? '[Live from Whale-Alert API]' : onChainMetrics.whaleActivity.source === 'blockchain-api' ? '[Live on-chain data]' : '[Estimated from price momentum]'}
+   └─ Verified large-wallet transfers only; price momentum cannot identify whales.
+   └─ Net: ${hasRealOnChain ? onChainMetrics.whaleActivity.netFlow : 'UNAVAILABLE'} — no verified whale-flow provider connected
 🔗 Exchange Flow: ${onChainMetrics.exchangeNetFlow.trend} (${onChainMetrics.exchangeNetFlow.magnitude})
    └─ Shows if coins moving to exchanges (selling pressure) or wallets (holding)
-   └─ ${hasRealOnChain ? 'Source: CryptoQuant (rolling 24h)' : 'Estimated from market momentum'}
+   └─ ${hasRealOnChain ? 'Verified source: ' + onChainMetrics.source : 'On-chain data unavailable — no verified chain indexer connected'}
 💼 Institutional: ${etfFlowData ? etfFlowData.institutionalSentiment : 'N/A (no ETF for this asset)'}
    └─ Big money funds (banks, hedge funds) buying or selling activity
-   └─ ${etfFlowData ? (etfFlowData.source === 'coinglass' ? 'Source: CoinGlass ETF data' : 'Estimated from price momentum') : 'ETFs only available for BTC/ETH'}
+   └─ ETF flow data unavailable — no verified provider connected
 ${macroSection ? `\n━━━ ⚡ MACRO CATALYST (Big Picture Events) ━━━━━━━━━━━\n\n${macroSection}\n` : ''}
 ━━━ 🔭 MULTI-TIMEFRAME ANALYSIS (Trend Alignment) ━━━━━━
 
@@ -817,8 +817,8 @@ ${bias === 'SHORT' ? `🎯 Target: $${(low24h - range * 0.1).toFixed(decimals)} 
 ✗ Invalid: ${precisionEntry.invalidation}
 ${bias === 'SHORT' ? `📈 If invalidated: Flip long above $${(high24h + range * 0.15).toFixed(decimals)}` : bias === 'LONG' ? `📉 If invalidated: Flip short below $${(low24h - range * 0.15).toFixed(decimals)}` : ''}
 
-📊 Estimated Quality: [${probBar}] ${successProb}%
-   └─ ${probDescription} (based on confluence, not validated backtesting)
+📊 Win probability: Unavailable — no calibrated out-of-sample model
+    └─ Confluence is not a statistically validated probability.
    └─ Note: Higher quality = better chance of profitable trade
 
 ━━━ 💡 KEY INSIGHTS ━━━━━━━━━━━━━━━━━━━━━━━━━━━━
