@@ -47,7 +47,7 @@ interface AIAnalyzerProps {
   isLive?: boolean;
 }
 
-const AI_API_URL = `${(import.meta.env.VITE_AI_API_URL || "").replace(/\/$/, "")}/api/ai/analyze`;
+// Analysis runs locally in the browser; no AI service URL or API key is required.
 const CHARS_PER_FRAME = 12; // Much faster rendering
 const FRAME_INTERVAL = 8; // 120fps smooth
 const STREAMING_INTERVAL = 2000; // Re-process every 2 seconds when streaming
