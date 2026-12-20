@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import ErrorBoundary, { ChartErrorFallback, MinimalErrorFallback } from "@/components/ErrorBoundary";
 
 // Lazy load heavy chart components to reduce initial bundle
-const CandlestickChart = lazy(() => import("@/components/dashboard/CandlestickChart"));
+const PriceChart = lazy(() => import("@/components/dashboard/PriceChart"));
 const VolumeChart = lazy(() => import("@/components/dashboard/VolumeChart"));
 const AIMetrics = lazy(() => import("@/components/dashboard/AIMetrics"));
 const AIAnalyzer = lazy(() => import("@/components/dashboard/AIAnalyzer"));
@@ -176,24 +176,8 @@ const Dashboard = () => {
             ))}
           </div>
 
-          {/* Live On-Chain Data */}
+          {/* AI Analyzer — keep the Analyze button immediately below the timeframe selector */}
           <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.25s' } : undefined}>
-            <ErrorBoundary componentName="On-Chain Metrics" fallback={<MinimalErrorFallback />}>
-              <Suspense fallback={<MetricsSkeleton />}>
-                <OnChainMetrics
-                  crypto={selectedCrypto}
-                  price={selected.price}
-                  change={selected.change}
-                  volume={liveData?.total_volume}
-                  marketCap={liveData?.market_cap}
-                  coinGeckoId={liveData?.id}
-                />
-              </Suspense>
-            </ErrorBoundary>
-          </div>
-
-          {/* AI Analyzer & Sentiment Analysis Grid — restored to main layout position */}
-          <div className={`grid gap-4 md:gap-6 lg:grid-cols-2${isRevealing ? ' card-reveal' : ''}`} style={isRevealing ? { animationDelay: '0.35s' } : undefined}>
             <ErrorBoundary componentName="AI Analyzer" fallback={<ChartErrorFallback />}>
               <Suspense fallback={<ChartSkeleton />}>
                 <AIAnalyzer
@@ -208,13 +192,29 @@ const Dashboard = () => {
                 />
               </Suspense>
             </ErrorBoundary>
-            <ErrorBoundary componentName="Sentiment Analysis" fallback={<ChartErrorFallback />}>
-              <Suspense fallback={<ChartSkeleton />}>
-                <SentimentAnalysis
+          </div>
+
+          {/* Live On-Chain Data */}
+          <div className={isRevealing ? 'card-reveal' : ''} style={isRevealing ? { animationDelay: '0.35s' } : undefined}>
+            <ErrorBoundary componentName="On-Chain Metrics" fallback={<MinimalErrorFallback />}>
+              <Suspense fallback={<MetricsSkeleton />}>
+                <OnChainMetrics
                   crypto={selectedCrypto}
                   price={selected.price}
                   change={selected.change}
+                  volume={liveData?.total_volume}
+                  marketCap={liveData?.market_cap}
+                  coinGeckoId={liveData?.id}
                 />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+
+          {/* Sentiment Analysis */}
+          <div className={isRevealing ? 'card-reveal' : ''}>
+            <ErrorBoundary componentName="Sentiment Analysis" fallback={<ChartErrorFallback />}>
+              <Suspense fallback={<ChartSkeleton />}>
+                <SentimentAnalysis crypto={selectedCrypto} price={selected.price} change={selected.change} />
               </Suspense>
             </ErrorBoundary>
           </div>
@@ -224,7 +224,7 @@ const Dashboard = () => {
             <div className="lg:col-span-2 space-y-4 md:space-y-6">
               <ErrorBoundary componentName="Price Chart" fallback={<ChartErrorFallback />}>
                 <Suspense fallback={<ChartSkeleton />}>
-                  <CandlestickChart crypto={selectedCrypto} />
+                  <PriceChart crypto={selectedCrypto} coinGeckoId={liveData?.id} change24h={selected.change} />
                 </Suspense>
               </ErrorBoundary>
               <ErrorBoundary componentName="Volume Chart" fallback={<ChartErrorFallback />}>
