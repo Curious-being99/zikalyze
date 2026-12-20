@@ -28,7 +28,6 @@
  */
 
 import { Capacitor } from '@capacitor/core';
-import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import {
   getFirebaseConfig,
@@ -264,32 +263,11 @@ class FCMServiceClass {
    * @returns true if saved successfully
    * @protected - Required for notification delivery to all cryptocurrencies
    */
-  async saveTokenToDatabase(userId: string, token: string): Promise<boolean> {
-    try {
-      const platform = getPlatform() as 'web' | 'android' | 'ios';
-
-      const { error } = await supabase
-        .from('fcm_tokens')
-        .upsert({
-          user_id: userId,
-          token: token,
-          platform: platform,
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'user_id,platform'
-        });
-
-      if (error) {
-        console.error('[FCM] Error saving token to database:', error);
-        return false;
-      }
-
-      console.log('[FCM] Token saved to database for all cryptocurrency notifications');
-      return true;
-    } catch (error) {
-      console.error('[FCM] Error saving token to database:', error);
-      return false;
-    }
+  async saveTokenToDatabase(_userId: string, _token: string): Promise<boolean> {
+    // Remote push delivery needs a trusted subscription store and push gateway.
+    // Do not claim a token is persisted when running without a backend.
+    console.info('[FCM] Remote token persistence is unavailable in standalone mode.');
+    return false;
   }
 
   /**
@@ -297,27 +275,9 @@ class FCMServiceClass {
    * @param userId User ID
    * @returns true if deleted successfully
    */
-  async deleteTokenFromDatabase(userId: string): Promise<boolean> {
-    try {
-      const platform = getPlatform();
-
-      const { error } = await supabase
-        .from('fcm_tokens')
-        .delete()
-        .eq('user_id', userId)
-        .eq('platform', platform);
-
-      if (error) {
-        console.error('[FCM] Error deleting token from database:', error);
-        return false;
-      }
-
-      console.log('[FCM] Token deleted from database');
-      return true;
-    } catch (error) {
-      console.error('[FCM] Error deleting token from database:', error);
-      return false;
-    }
+  async deleteTokenFromDatabase(_userId: string): Promise<boolean> {
+    this.fcmToken = null;
+    return true;
   }
 
   /**

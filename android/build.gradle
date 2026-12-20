@@ -1,9 +1,13 @@
-// Top-level build file where you can add configuration options common to all sub-projects/modules.
+// Top-level build file where you can add configuration options common to all sub-projects.
 
 buildscript {
-    
     repositories {
         google()
+        // Google-hosted Maven Central mirror reduces failures when Maven Central
+        // rate-limits shared CI runners (HTTP 429).
+        maven {
+            url 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
         mavenCentral()
     }
     dependencies {
@@ -18,11 +22,29 @@ buildscript {
 apply from: "variables.gradle"
 
 allprojects {
+    // Capacitor Android is a separate Gradle project. Its buildscript classpath
+    // needs the mirror too; root buildscript repositories do not automatically
+    // apply to child-project buildscript configurations.
+    buildscript {
+        repositories {
+            google()
+            maven {
+                url 'https://maven-central.storage-download.googleapis.com/maven2/'
+            }
+            mavenCentral()
+            gradlePluginPortal()
+        }
+    }
+
     repositories {
         google()
+        // Keep the mirror available for project and plugin-transitive dependencies too.
+        maven {
+            url 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
         mavenCentral()
     }
-    
+
     // Force consistent Kotlin stdlib versions to prevent duplicate class errors
     // Starting with Kotlin 1.8.0, kotlin-stdlib-jdk7 and kotlin-stdlib-jdk8 are merged into kotlin-stdlib
     configurations.all {

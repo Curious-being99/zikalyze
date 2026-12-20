@@ -14,7 +14,11 @@
     "android:sync": "npx cap sync android",
     "android:open": "npx cap open android",
     "android:build": "npm run build && npx cap sync android",
-    "android:run": "npm run build && npx cap sync android && npx cap run android"
+    "android:run": "npm run build && npx cap sync android && npx cap run android",
+    "start:ai": "node server/ai-agent.mjs",
+    "prepare:kaspa": "node scripts/prepare-kaspa-sdk.mjs",
+    "predev": "npm run prepare:kaspa",
+    "prebuild": "npm run prepare:kaspa"
   },
   "engines": {
     "node": "22.x"
@@ -63,7 +67,6 @@
     "cmdk": "^1.1.1",
     "date-fns": "^3.6.0",
     "embla-carousel-react": "^8.6.0",
-    "ethers": "^6.13.5",
     "form-data": "^4.0.5",
     "i18next": "^25.7.4",
     "input-otp": "^1.4.2",

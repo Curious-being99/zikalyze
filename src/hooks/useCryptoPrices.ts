@@ -224,20 +224,7 @@ const COINGECKO_TO_COINCAP: Record<string, string> = {
 
 // Fallback prices with realistic values - will be replaced with live data
 // These provide a better UX than showing "---" while WebSocket connects
-const FALLBACK_CRYPTOS: CryptoPrice[] = [
-  { id: "bitcoin", symbol: "btc", name: "Bitcoin", image: "https://assets.coingecko.com/coins/images/1/large/bitcoin.png", current_price: 83000, price_change_percentage_24h: 0.5, high_24h: 84000, low_24h: 82000, total_volume: 25000000000, market_cap: 1650000000000, market_cap_rank: 1, circulating_supply: 19600000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "ethereum", symbol: "eth", name: "Ethereum", image: "https://assets.coingecko.com/coins/images/279/large/ethereum.png", current_price: 2700, price_change_percentage_24h: -1.2, high_24h: 2750, low_24h: 2650, total_volume: 12000000000, market_cap: 325000000000, market_cap_rank: 2, circulating_supply: 120000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "binancecoin", symbol: "bnb", name: "BNB", image: "https://assets.coingecko.com/coins/images/825/large/bnb-icon2_2x.png", current_price: 580, price_change_percentage_24h: 0.3, high_24h: 590, low_24h: 575, total_volume: 1500000000, market_cap: 84000000000, market_cap_rank: 3, circulating_supply: 145000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "solana", symbol: "sol", name: "Solana", image: "https://assets.coingecko.com/coins/images/4128/large/solana.png", current_price: 117, price_change_percentage_24h: -0.8, high_24h: 120, low_24h: 115, total_volume: 3000000000, market_cap: 55000000000, market_cap_rank: 4, circulating_supply: 470000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "ripple", symbol: "xrp", name: "XRP", image: "https://assets.coingecko.com/coins/images/44/large/xrp-symbol-white-128.png", current_price: 1.75, price_change_percentage_24h: -0.5, high_24h: 1.80, low_24h: 1.70, total_volume: 2500000000, market_cap: 100000000000, market_cap_rank: 5, circulating_supply: 57000000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "dogecoin", symbol: "doge", name: "Dogecoin", image: "https://assets.coingecko.com/coins/images/5/large/dogecoin.png", current_price: 0.18, price_change_percentage_24h: 1.2, high_24h: 0.19, low_24h: 0.17, total_volume: 800000000, market_cap: 26000000000, market_cap_rank: 6, circulating_supply: 144000000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "kaspa", symbol: "kas", name: "Kaspa", image: "https://assets.coingecko.com/coins/images/25751/large/kaspa-icon-exchanges.png", current_price: 0.085, price_change_percentage_24h: 2.5, high_24h: 0.088, low_24h: 0.082, total_volume: 100000000, market_cap: 2200000000, market_cap_rank: 30, circulating_supply: 26000000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "cardano", symbol: "ada", name: "Cardano", image: "https://assets.coingecko.com/coins/images/975/large/cardano.png", current_price: 0.65, price_change_percentage_24h: -0.3, high_24h: 0.67, low_24h: 0.63, total_volume: 400000000, market_cap: 23000000000, market_cap_rank: 8, circulating_supply: 35000000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "avalanche-2", symbol: "avax", name: "Avalanche", image: "https://assets.coingecko.com/coins/images/12559/large/Avalanche_Circle_RedWhite_Trans.png", current_price: 25, price_change_percentage_24h: 0.8, high_24h: 26, low_24h: 24, total_volume: 300000000, market_cap: 10000000000, market_cap_rank: 12, circulating_supply: 400000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "chainlink", symbol: "link", name: "Chainlink", image: "https://assets.coingecko.com/coins/images/877/large/chainlink-new-logo.png", current_price: 15, price_change_percentage_24h: -0.6, high_24h: 15.5, low_24h: 14.5, total_volume: 400000000, market_cap: 9000000000, market_cap_rank: 14, circulating_supply: 600000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "polkadot", symbol: "dot", name: "Polkadot", image: "https://assets.coingecko.com/coins/images/12171/large/polkadot.png", current_price: 5.5, price_change_percentage_24h: 0.2, high_24h: 5.7, low_24h: 5.3, total_volume: 200000000, market_cap: 8000000000, market_cap_rank: 16, circulating_supply: 1450000000, lastUpdate: Date.now(), source: "Fallback" },
-  { id: "sui", symbol: "sui", name: "Sui", image: "https://assets.coingecko.com/coins/images/26375/large/sui_asset.jpeg", current_price: 3.2, price_change_percentage_24h: 1.5, high_24h: 3.3, low_24h: 3.1, total_volume: 500000000, market_cap: 10000000000, market_cap_rank: 11, circulating_supply: 3100000000, lastUpdate: Date.now(), source: "Fallback" },
-];
+const FALLBACK_CRYPTOS: CryptoPrice[] = [];
 
 // Multi-exchange WebSocket endpoints - prioritize fastest and most reliable
 const EXCHANGES = {
@@ -295,8 +282,8 @@ const BYBIT_SYMBOLS: Record<string, string> = {
 const FAST_UPDATE_CRYPTOS = ["kas", "kaspa", "hbar", "icp", "fil", "algo", "xlm", "xmr", "vet"];
 
 export const useCryptoPrices = () => {
-  // Initialize with fallback prices for immediate display
-  const [prices, setPrices] = useState<CryptoPrice[]>(FALLBACK_CRYPTOS);
+  // Never seed the market with hardcoded prices. Wait for exchange/API data.
+  const [prices, setPrices] = useState<CryptoPrice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [connectedExchanges, setConnectedExchanges] = useState<string[]>([]);
@@ -310,11 +297,11 @@ export const useCryptoPrices = () => {
   const coinbaseWsRef = useRef<WebSocket | null>(null);
   
   const reconnectTimeoutsRef = useRef<Record<string, number>>({});
-  // Initialize cryptoListRef with fallback crypto symbols
+  // Symbols are populated only from fetched market metadata
   const cryptoListRef = useRef<{ symbol: string; name: string; id: string }[]>(
     FALLBACK_CRYPTOS.map(c => ({ symbol: c.symbol.toUpperCase(), name: c.name, id: c.id }))
   );
-  // Initialize pricesRef with fallback prices
+  // Prices are populated only from verified data sources
   const pricesRef = useRef<Map<string, CryptoPrice>>(
     new Map(FALLBACK_CRYPTOS.map(c => [c.symbol, c]))
   );

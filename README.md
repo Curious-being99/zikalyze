@@ -20,6 +20,44 @@ Tailwind CSS: For rapid, responsive utility-first styling.
 Zikalyze ai brain 🧠 
 /src/lib/zikalyze-brain
 
+## 🤖 API-Key-Free Local AI Agent
+
+Zikalyze's AI agent can run without OpenAI, Gemini, Claude, or any other paid AI API key by using a local Ollama model. The Node.js AI service and Ollama must run on the same machine (or private network).
+
+### Requirements
+- Node.js 22+
+- [Ollama](https://ollama.com/download)
+- At least 8 GB RAM recommended for the default 3B model; larger models need more memory.
+
+### Start the local model
+```bash
+ollama serve
+ollama pull qwen2.5:3b
+```
+
+In another terminal, start the Zikalyze API:
+```bash
+npm install
+npm run start:ai
+```
+
+Start the frontend separately:
+```bash
+npm run dev
+```
+
+The frontend calls `/api/ai/analyze`; Vite proxies that route to the local Node service. The service uses Ollama by default and does not require an API key.
+
+### Optional configuration
+- `OLLAMA_BASE_URL`: defaults to `http://127.0.0.1:11434`
+- `OLLAMA_MODEL`: defaults to `qwen2.5:3b`
+- `PORT`: defaults to `8787`
+- `ALLOWED_ORIGINS`: comma-separated allowed browser origins
+
+An OpenAI-compatible provider can still be configured optionally with `AI_API_KEY`, `AI_BASE_URL`, and `AI_MODEL`, but it is not required.
+
+**Deployment note:** If Zikalyze is hosted on a remote server, installing Ollama on a user's phone or browser is not automatic. The operator must run Ollama beside the backend or on a private network reachable by it. A static IPFS-only deployment cannot host this Node service or the local model itself. Do not expose Ollama's port publicly; place it behind the trusted AI service.
+
 ## 📊 AI Accuracy & Transparency
 
 We believe in honest, transparent communication about our AI capabilities. For a detailed comparison of Zikalyze AI vs. major AI systems (OpenAI GPT-4, xAI Grok, Anthropic Claude, etc.), see our [Honest AI Accuracy Assessment](./docs/AI_ACCURACY_ASSESSMENT.md).

@@ -1,62 +1,38 @@
-import { supabase } from "@/integrations/supabase/client";
+import { readLocalJson, scopedStorageKey, writeLocalJson } from "@/lib/local-persistence";
 
 interface RateLimitResult {
-  allowed: boolean;
-  attempts: number;
-  max_attempts: number;
-  retry_after: number;
-  block_reason?: string;  // 'ip_spam_block' when IP is blocked for 15 hours
-  message?: string;       // User-friendly message for IP spam block
+  allowed: boolean; attempts: number; max_attempts: number; retry_after: number;
+  block_reason?: string; message?: string;
 }
+interface Attempt { at: number; success: boolean; }
+const WINDOW_MS = 15 * 60 * 1000;
+const MAX_ATTEMPTS = 5;
+const keyFor = (email:string) => scopedStorageKey("auth-attempts",email.trim().toLowerCase());
 
+/**
+ * Device-local UX throttling only. It is not a security boundary:
+ * users can clear browser storage or use another device. A public standalone
+ * deployment must also rate-limit authentication on its server.
+ */
 export const useRateLimit = () => {
-  const checkRateLimit = async (email: string): Promise<RateLimitResult> => {
-    try {
-      // Use edge function for server-side rate limiting with IP detection
-      const { data, error } = await supabase.functions.invoke('check-rate-limit', {
-        body: { email: email.toLowerCase(), action: 'check' }
-      });
-
-      if (error) {
-        console.error('Rate limit check failed:', error);
-        // Allow the attempt if rate limit check fails (fail open for UX)
-        return { allowed: true, attempts: 0, max_attempts: 5, retry_after: 0 };
-      }
-
-      return data as RateLimitResult;
-    } catch (err) {
-      console.error('Rate limit check error:', err);
-      return { allowed: true, attempts: 0, max_attempts: 5, retry_after: 0 };
-    }
+  const checkRateLimit = async (email:string):Promise<RateLimitResult> => {
+    const now=Date.now();
+    const attempts=readLocalJson<Attempt[]>(keyFor(email),[]).filter(a=>now-a.at<WINDOW_MS);
+    const failures=attempts.filter(a=>!a.success);
+    const retry=failures.length>=MAX_ATTEMPTS?Math.max(0,Math.ceil((failures[0].at+WINDOW_MS-now)/1000)):0;
+    return {allowed:retry===0,attempts:failures.length,max_attempts:MAX_ATTEMPTS,retry_after:retry,
+      ...(retry?{block_reason:"device_local_rate_limit",message:"Too many attempts on this device. Try again later."}:{})};
   };
-
-  const recordLoginAttempt = async (email: string, success: boolean): Promise<void> => {
-    try {
-      // Use edge function to record attempt with IP
-      await supabase.functions.invoke('check-rate-limit', {
-        body: { email: email.toLowerCase(), action: 'record', success }
-      });
-    } catch (err) {
-      console.error('Failed to record login attempt:', err);
-    }
+  const recordLoginAttempt=async(email:string,success:boolean):Promise<void>=>{
+    const now=Date.now();
+    const attempts=readLocalJson<Attempt[]>(keyFor(email),[]).filter(a=>now-a.at<WINDOW_MS);
+    attempts.push({at:now,success});
+    writeLocalJson(keyFor(email),attempts.slice(-50));
   };
-
-  const formatRetryAfter = (seconds: number): string => {
-    if (seconds >= 3600) {
-      const hours = Math.floor(seconds / 3600);
-      const minutes = Math.floor((seconds % 3600) / 60);
-      return `${hours} hour${hours > 1 ? 's' : ''}${minutes > 0 ? ` ${minutes} minute${minutes > 1 ? 's' : ''}` : ''}`;
-    }
-    if (seconds >= 60) {
-      const minutes = Math.ceil(seconds / 60);
-      return `${minutes} minute${minutes > 1 ? 's' : ''}`;
-    }
+  const formatRetryAfter=(seconds:number):string=>{
+    if(seconds>=3600){const h=Math.floor(seconds/3600),m=Math.floor((seconds%3600)/60);return `${h} hour${h>1?"s":""}${m?` ${m} minute${m>1?"s":""}`:""}`;}
+    if(seconds>=60){const m=Math.ceil(seconds/60);return `${m} minute${m>1?"s":""}`;}
     return `${seconds} seconds`;
   };
-
-  return {
-    checkRateLimit,
-    recordLoginAttempt,
-    formatRetryAfter
-  };
+  return {checkRateLimit,recordLoginAttempt,formatRetryAfter};
 };

@@ -6,7 +6,7 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
+import { scopedStorageKey, writeLocalJson } from '@/lib/local-persistence';
 
 // Type for registration with periodicSync
 interface PeriodicSyncRegistration extends ServiceWorkerRegistration {
@@ -136,7 +136,7 @@ export function useAILearning(symbol: string) {
   const [patterns, setPatterns] = useState<LearnedPatterns>(DEFAULT_PATTERNS);
   const [globalLearning, setGlobalLearning] = useState<GlobalLearning | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [userId, setUserId] = useState<string | null>(null);
+  const userId = 'device-local';
   
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastSavedRef = useRef<string>('');
@@ -147,28 +147,14 @@ export function useAILearning(symbol: string) {
     patternsRef.current = patterns;
   }, [patterns]);
 
-  // Get user ID and initialize background learning
+  // Initialize optional offline learning without account or backend dependencies.
   useEffect(() => {
-    supabase.auth.getUser().then(({ data }) => {
-      setUserId(data.user?.id || null);
-    });
-    
-    // Initialize background learning in service worker
     initBackgroundLearning();
-    
-    // Listen for learning updates from service worker
     const handleSWMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'LEARNING_UPDATE') {
-        console.log('[AI Learning] Received background learning update');
-        loadPatterns();
-      }
+      if (event.data?.type === 'LEARNING_UPDATE') loadPatterns();
     };
-    
     navigator.serviceWorker?.addEventListener('message', handleSWMessage);
-    
-    return () => {
-      navigator.serviceWorker?.removeEventListener('message', handleSWMessage);
-    };
+    return () => navigator.serviceWorker?.removeEventListener('message', handleSWMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -177,16 +163,16 @@ export function useAILearning(symbol: string) {
     loadPatterns();
     loadGlobalLearning();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, userId]);
+  }, [symbol]);
 
-  // Load from localStorage first, then merge offline learning, then from DB
+  // Load device-local learning, then merge validated offline samples.
   const loadPatterns = useCallback(async () => {
     setIsLoading(true);
     let mergedPatterns = { ...DEFAULT_PATTERNS };
     
     // 1. Try localStorage first (fastest)
     try {
-      const stored = localStorage.getItem(`${STORAGE_KEY}_${symbol}`);
+      const stored = localStorage.getItem(scopedStorageKey(STORAGE_KEY, symbol));
       if (stored) {
         const parsed = JSON.parse(stored);
         mergedPatterns = { ...mergedPatterns, ...parsed };
@@ -225,87 +211,20 @@ export function useAILearning(symbol: string) {
       console.warn('[AI Learning] Offline learning merge failed:', e);
     }
     
-    // 3. If user is logged in, load from DB (authoritative) and merge
-    if (userId) {
-      try {
-        const { data, error } = await supabase
-          .from('ai_learning_data')
-          .select('*')
-          .eq('user_id', userId)
-          .eq('symbol', symbol)
-          .maybeSingle();
-        
-        if (data && !error) {
-          const dbPatterns: LearnedPatterns = {
-            trendAccuracy: Number(data.trend_accuracy) || 0,
-            avgVelocity: Number(data.avg_velocity) || 0,
-            volatility: Number(data.volatility) || 0,
-            lastBias: (data.last_bias as 'LONG' | 'SHORT' | 'NEUTRAL') || 'NEUTRAL',
-            biasChanges: data.bias_changes || 0,
-            correctPredictions: data.correct_predictions || 0,
-            totalPredictions: data.total_predictions || 0,
-            supportLevels: (data.support_levels || []).map(Number),
-            resistanceLevels: (data.resistance_levels || []).map(Number),
-            avgPrice24h: Number(data.avg_price_24h) || 0,
-            priceRange24h: Number(data.price_range_24h) || 0,
-            whaleBuyThreshold: Number(data.whale_buy_threshold) || 60,
-            whaleSellThreshold: Number(data.whale_sell_threshold) || 40,
-            exchangeFlowSensitivity: Number(data.exchange_flow_sensitivity) || 0.5,
-            confidenceAdjustment: Number(data.confidence_adjustment) || 0,
-            samplesCollected: data.samples_collected || 0,
-            learningSessions: data.learning_sessions || 0
-          };
-          
-          // Merge DB data with local + offline (combine samples)
-          mergedPatterns = {
-            ...dbPatterns,
-            samplesCollected: Math.max(dbPatterns.samplesCollected, mergedPatterns.samplesCollected),
-            biasChanges: Math.max(dbPatterns.biasChanges, mergedPatterns.biasChanges),
-            volatility: (dbPatterns.volatility + mergedPatterns.volatility) / 2,
-            supportLevels: [...new Set([...dbPatterns.supportLevels, ...mergedPatterns.supportLevels])].slice(-10),
-            resistanceLevels: [...new Set([...dbPatterns.resistanceLevels, ...mergedPatterns.resistanceLevels])].slice(-10)
-          };
-          
-          console.log(`[AI Learning] Merged ${symbol} from DB:`, mergedPatterns.samplesCollected, 'total samples');
-        }
-      } catch (e) {
-        console.warn('[AI Learning] DB load failed:', e);
-      }
-    }
-    
     setPatterns(mergedPatterns);
     // Sync merged data to localStorage
-    localStorage.setItem(`${STORAGE_KEY}_${symbol}`, JSON.stringify(mergedPatterns));
+    writeLocalJson(scopedStorageKey(STORAGE_KEY, symbol), mergedPatterns);
     // Sync to service worker
     syncToServiceWorker(symbol, mergedPatterns);
     
     setIsLoading(false);
   }, [symbol, userId]);
 
-  // Load global learning data
+  // Global consensus requires a shared, independently verified dataset.
+  // It is unavailable in device-local mode; do not fabricate network statistics.
   const loadGlobalLearning = useCallback(async () => {
-    try {
-      const { data, error } = await supabase
-        .from('ai_global_learning')
-        .select('*')
-        .eq('symbol', symbol)
-        .maybeSingle();
-      
-      if (data && !error) {
-        setGlobalLearning({
-          avgTrendAccuracy: Number(data.avg_trend_accuracy) || 0,
-          avgVolatility: Number(data.avg_volatility) || 0,
-          consensusBias: data.consensus_bias || 'NEUTRAL',
-          accuracyPercentage: Number(data.accuracy_percentage) || 0,
-          strongSupport: Number(data.strong_support) || 0,
-          strongResistance: Number(data.strong_resistance) || 0,
-          contributorCount: data.contributor_count || 0
-        });
-      }
-    } catch (e) {
-      console.warn('[AI Learning] Global learning load failed:', e);
-    }
-  }, [symbol]);
+    setGlobalLearning(null);
+  }, []);
 
   // Save patterns (debounced)
   const savePatterns = useCallback(async (newPatterns: LearnedPatterns) => {
@@ -323,7 +242,7 @@ export function useAILearning(symbol: string) {
     saveTimeoutRef.current = setTimeout(async () => {
       // 1. Always save to localStorage (instant)
       try {
-        localStorage.setItem(`${STORAGE_KEY}_${symbol}`, serialized);
+        writeLocalJson(scopedStorageKey(STORAGE_KEY, symbol), newPatterns);
         lastSavedRef.current = serialized;
       } catch (e) {
         console.warn('[AI Learning] localStorage save failed:', e);
@@ -332,45 +251,6 @@ export function useAILearning(symbol: string) {
       // 2. Sync to Service Worker for background persistence
       syncToServiceWorker(symbol, newPatterns);
       
-      // 3. Save to DB if user is logged in
-      if (userId) {
-        try {
-          const dbData = {
-            user_id: userId,
-            symbol,
-            trend_accuracy: newPatterns.trendAccuracy,
-            avg_velocity: newPatterns.avgVelocity,
-            volatility: newPatterns.volatility,
-            last_bias: newPatterns.lastBias,
-            bias_changes: newPatterns.biasChanges,
-            correct_predictions: newPatterns.correctPredictions,
-            total_predictions: newPatterns.totalPredictions,
-            support_levels: newPatterns.supportLevels,
-            resistance_levels: newPatterns.resistanceLevels,
-            avg_price_24h: newPatterns.avgPrice24h,
-            price_range_24h: newPatterns.priceRange24h,
-            whale_buy_threshold: newPatterns.whaleBuyThreshold,
-            whale_sell_threshold: newPatterns.whaleSellThreshold,
-            exchange_flow_sensitivity: newPatterns.exchangeFlowSensitivity,
-            confidence_adjustment: newPatterns.confidenceAdjustment,
-            samples_collected: newPatterns.samplesCollected,
-            learning_sessions: newPatterns.learningSessions,
-            last_learning_at: new Date().toISOString()
-          };
-          
-          const { error } = await supabase
-            .from('ai_learning_data')
-            .upsert(dbData, { onConflict: 'user_id,symbol' });
-          
-          if (error) {
-            console.warn('[AI Learning] DB save failed:', error);
-          } else {
-            console.log(`[AI Learning] Saved ${symbol} to DB:`, newPatterns.samplesCollected, 'samples');
-          }
-        } catch (e) {
-          console.warn('[AI Learning] DB save error:', e);
-        }
-      }
     }, SAVE_DEBOUNCE_MS);
   }, [symbol, userId]);
 
@@ -412,24 +292,7 @@ export function useAILearning(symbol: string) {
       return updated;
     });
     
-    // Contribute to global learning via secure RPC
-    if (userId) {
-      try {
-        const consensusBias = bias === 'LONG' ? 'BULLISH' : bias === 'SHORT' ? 'BEARISH' : 'NEUTRAL';
-        await supabase.rpc('contribute_to_global_learning', {
-          p_symbol: symbol,
-          p_avg_trend_accuracy: patternsRef.current.trendAccuracy,
-          p_avg_volatility: patternsRef.current.volatility,
-          p_consensus_bias: consensusBias,
-          p_bias_confidence: Math.abs(patternsRef.current.confidenceAdjustment) * 10,
-          p_total_predictions: patternsRef.current.totalPredictions,
-          p_correct_predictions: patternsRef.current.correctPredictions
-        });
-      } catch (e) {
-        console.warn('[AI Learning] Global contribution failed:', e);
-      }
-    }
-  }, [symbol, userId, savePatterns]);
+  }, [symbol, savePatterns]);
 
   // Add price level to memory
   const learnPriceLevel = useCallback((price: number, type: 'support' | 'resistance') => {

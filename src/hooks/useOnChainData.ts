@@ -6,8 +6,7 @@
 // NO POLLING for price-derived metrics - instant updates from WebSocket.
 // ═══════════════════════════════════════════════════════════════════════════════
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useSharedLivePrice } from "./useSharedLivePrice";
 
 export interface OnChainMetrics {
@@ -63,135 +62,6 @@ const CHAIN_TPS: Record<string, number> = {
   'TRX': 2000, 'ATOM': 10000, 'LINK': 1000, 'DEFAULT': 50
 };
 
-/**
- * Derives on-chain metrics from real-time WebSocket price data.
- * This provides INSTANT updates without any polling.
- */
-function deriveMetricsFromPrice(
-  crypto: string,
-  price: number,
-  change24h: number,
-  volume: number
-): Partial<OnChainMetrics> {
-  const cryptoUpper = crypto.toUpperCase();
-  const isStrongBullish = change24h > 5;
-  const isStrongBearish = change24h < -5;
-  
-  // Derive exchange flow from price action
-  let exchangeNetFlow: OnChainMetrics['exchangeNetFlow'];
-  let whaleActivity: OnChainMetrics['whaleActivity'];
-  
-  if (isStrongBullish) {
-    exchangeNetFlow = { value: -15000, trend: 'OUTFLOW', magnitude: 'SIGNIFICANT', change24h: -15000 };
-    whaleActivity = { buying: 70, selling: 25, netFlow: 'NET BUYING', largeTxCount24h: 45 };
-  } else if (isStrongBearish) {
-    exchangeNetFlow = { value: 12000, trend: 'INFLOW', magnitude: 'MODERATE', change24h: 12000 };
-    whaleActivity = { buying: 30, selling: 60, netFlow: 'NET SELLING', largeTxCount24h: 38 };
-  } else if (change24h > 0) {
-    exchangeNetFlow = { value: -5000, trend: 'OUTFLOW', magnitude: 'MODERATE', change24h: -5000 };
-    whaleActivity = { buying: 55, selling: 40, netFlow: 'ACCUMULATING', largeTxCount24h: 32 };
-  } else {
-    exchangeNetFlow = { value: 0, trend: 'NEUTRAL', magnitude: 'LOW', change24h: 0 };
-    whaleActivity = { buying: 48, selling: 48, netFlow: 'BALANCED', largeTxCount24h: 28 };
-  }
-
-  // Derive active addresses from volume
-  const activeAddressesCurrent = Math.max(Math.round(volume / price * 0.1), 50000);
-  const activeAddressChange24h = change24h * 0.6;
-  
-  const activeAddresses = {
-    current: activeAddressesCurrent,
-    change24h: activeAddressChange24h,
-    trend: activeAddressChange24h > 3 ? 'INCREASING' as const : activeAddressChange24h < -3 ? 'DECREASING' as const : 'STABLE' as const
-  };
-
-  // Transaction volume and TPS
-  const tps = CHAIN_TPS[cryptoUpper] || CHAIN_TPS['DEFAULT'];
-  const transactionVolume = {
-    value: volume,
-    change24h,
-    tps,
-    avg24h: Math.round(volume * 0.9)
-  };
-
-  // Mempool estimation
-  const mempoolData = {
-    unconfirmedTxs: Math.round(Math.abs(change24h) * 1000 + 5000),
-    avgFeeRate: Math.round(10 + Math.abs(change24h) * 2),
-    fastestFee: Math.round(20 + Math.abs(change24h) * 3),
-    minimumFee: 1
-  };
-
-  // ETF Flow (BTC/ETH only)
-  let etfFlow: OnChainMetrics['etfFlow'] | undefined;
-  let validatorQueue: OnChainMetrics['validatorQueue'] | undefined;
-
-  if (cryptoUpper === 'BTC' || cryptoUpper === 'ETH') {
-    const isBTC = cryptoUpper === 'BTC';
-    const flowMultiplier = isBTC ? 1 : 0.3;
-    const momentum = Math.abs(change24h);
-    
-    let netFlow24h: number;
-    let trend: 'ACCUMULATING' | 'DISTRIBUTING' | 'NEUTRAL';
-    
-    if (change24h >= 5) {
-      netFlow24h = Math.round((200 + momentum * 40) * flowMultiplier);
-      trend = 'ACCUMULATING';
-    } else if (change24h >= 2) {
-      netFlow24h = Math.round((80 + momentum * 30) * flowMultiplier);
-      trend = 'ACCUMULATING';
-    } else if (change24h <= -5) {
-      netFlow24h = Math.round((-150 - momentum * 30) * flowMultiplier);
-      trend = 'DISTRIBUTING';
-    } else if (change24h <= -2) {
-      netFlow24h = Math.round((-50 - momentum * 20) * flowMultiplier);
-      trend = 'DISTRIBUTING';
-    } else {
-      netFlow24h = Math.round(change24h * 25 * flowMultiplier);
-      trend = 'NEUTRAL';
-    }
-    
-    const topBuyers = isBTC
-      ? netFlow24h > 50 ? ['BlackRock iShares', 'Fidelity'] : netFlow24h > 0 ? ['Fidelity'] : []
-      : netFlow24h > 30 ? ['BlackRock', 'Fidelity'] : netFlow24h > 0 ? ['BlackRock'] : [];
-    
-    const topSellers = isBTC
-      ? netFlow24h < -50 ? ['Grayscale GBTC', 'ARK'] : netFlow24h < 0 ? ['Grayscale'] : []
-      : netFlow24h < -30 ? ['Grayscale ETHE'] : [];
-    
-    etfFlow = { netFlow24h, trend, topBuyers, topSellers };
-    
-    if (cryptoUpper === 'ETH') {
-      const baseEntries = 2500;
-      const baseExits = 800;
-      const entryMultiplier = change24h > 0 ? 1.2 + change24h * 0.1 : 0.9;
-      const exitMultiplier = change24h < 0 ? 1.3 + Math.abs(change24h) * 0.08 : 0.85;
-      
-      const entries = Math.round(baseEntries * entryMultiplier);
-      const exits = Math.round(baseExits * exitMultiplier);
-      const netChange = entries - exits;
-      const changePercent = netChange > 0 ? Math.min(150, 80 + change24h * 8) : Math.max(-30, -20 + change24h * 5);
-      
-      validatorQueue = { entries, exits, netChange, changePercent };
-    }
-  }
-
-  return {
-    exchangeNetFlow,
-    whaleActivity,
-    mempoolData,
-    transactionVolume,
-    activeAddresses,
-    etfFlow,
-    validatorQueue,
-    source: 'websocket-derived',
-    lastUpdated: new Date(),
-    period: '24h',
-    isLive: true,
-    streamStatus: 'connected',
-  };
-}
-
 export function useOnChainData(crypto: string, price: number, change: number, cryptoInfo?: CryptoInfo) {
   // Get live price from shared WebSocket system
   const livePrice = useSharedLivePrice(crypto, price, change);
@@ -209,60 +79,15 @@ export function useOnChainData(crypto: string, price: number, change: number, cr
   const difficultyRef = useRef(0);
   const avgBlockTimeRef = useRef(0);
 
-  // Derive metrics instantly from WebSocket price data
-  const derivedMetrics = useMemo(() => {
-    const currentPrice = livePrice.isLive ? livePrice.price : price;
-    const currentChange = livePrice.isLive ? livePrice.change24h : change;
-    const currentVolume = livePrice.isLive && livePrice.volume ? livePrice.volume : cryptoInfo?.volume || 0;
-    
-    return deriveMetricsFromPrice(crypto, currentPrice, currentChange, currentVolume);
-  }, [crypto, livePrice.isLive, livePrice.price, livePrice.change24h, livePrice.volume, price, change, cryptoInfo?.volume]);
-
-  // Update metrics when derived data changes
+  // Market price cannot establish whale activity, exchange flows, active addresses,
+  // mempool counts or ETF flows. Until a verified chain-specific source is connected,
+  // keep these metrics unavailable rather than manufacturing values.
   useEffect(() => {
-    if (!isMountedRef.current) return;
-    
-    // Reset if symbol changed
-    if (lastSymbolRef.current !== crypto) {
-      lastSymbolRef.current = crypto;
-      blockHeightRef.current = 0;
-      hashRateRef.current = 0;
-      difficultyRef.current = 0;
-      avgBlockTimeRef.current = 0;
-      setMetrics(null);
-    }
-
-    const now = new Date();
-    const apiTimestamp = now; // WebSocket data is real-time
-    const dataAgeMinutes = 0; // WebSocket derived data is immediate
-
-    const newMetrics: OnChainMetrics = {
-      exchangeNetFlow: derivedMetrics.exchangeNetFlow!,
-      whaleActivity: derivedMetrics.whaleActivity!,
-      mempoolData: derivedMetrics.mempoolData!,
-      transactionVolume: derivedMetrics.transactionVolume!,
-      hashRate: hashRateRef.current,
-      activeAddresses: derivedMetrics.activeAddresses!,
-      blockHeight: blockHeightRef.current,
-      difficulty: difficultyRef.current,
-      avgBlockTime: avgBlockTimeRef.current,
-      source: derivedMetrics.source!,
-      lastUpdated: now,
-      apiTimestamp: apiTimestamp,
-      dataAgeMinutes: dataAgeMinutes,
-      period: '24h',
-      isLive: livePrice.isLive && dataAgeMinutes < LIVE_DATA_THRESHOLD_MINUTES,
-      streamStatus: livePrice.isLive ? 'connected' : 'connecting',
-      etfFlow: derivedMetrics.etfFlow,
-      validatorQueue: derivedMetrics.validatorQueue,
-    };
-
-    console.log(`[OnChain] ${crypto}: Age=${dataAgeMinutes}min | Source=${derivedMetrics.source} | Live=${livePrice.isLive}`);
-
-    setMetrics(newMetrics);
-    setStreamStatus(livePrice.isLive ? 'connected' : 'connecting');
+    setMetrics(null);
     setLoading(false);
-  }, [crypto, derivedMetrics, livePrice.isLive]);
+    setError("Verified on-chain metrics are not available for this asset.");
+    setStreamStatus("disconnected");
+  }, [crypto]);
 
   // WebSocket for block data (BTC/ETH only) - lightweight connection
   const connectBlockWebSocket = useCallback(() => {

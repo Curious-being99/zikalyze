@@ -7,7 +7,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { useIsNativeApp } from "@/hooks/useIsNativeApp";
 import { toast } from "sonner";
 import { CookieConsent } from "@/components/CookieConsent";
-import { supabase } from "@/integrations/supabase/client";
 import LandingSplash from "@/components/LandingSplash";
 import { SESSION_STORAGE_KEYS } from "@/constants/storage";
 import { ROUTES } from "@/constants/routes";
@@ -42,44 +41,8 @@ const Landing = () => {
     navigate(path);
   }, [navigate]);
 
-  // Fetch user count from database with realtime subscription
-  useEffect(() => {
-    const fetchUserCount = async () => {
-      const { data, error } = await supabase
-        .from('site_stats')
-        .select('user_count')
-        .eq('id', 'global')
-        .single();
-      
-      if (!error && data) {
-        setUserCount(data.user_count);
-      }
-    };
-    fetchUserCount();
-
-    // Subscribe to realtime changes
-    const channel = supabase
-      .channel('site_stats_changes')
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'site_stats',
-          filter: 'id=eq.global'
-        },
-        (payload) => {
-          if (payload.new && typeof payload.new.user_count === 'number') {
-            setUserCount(payload.new.user_count);
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, []);
+  // Public account totals are unavailable in standalone mode.
+  // Keep the statistic hidden rather than displaying an invented number.
 
   // Handle email verification callback
   useEffect(() => {

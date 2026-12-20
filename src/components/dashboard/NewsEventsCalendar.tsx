@@ -58,194 +58,7 @@ interface NewsEventsCalendarProps {
 const CHECK_IMMINENT_EVENTS_INTERVAL_MS = 5 * 60 * 1000;
 
 // Real scheduled macro economic events with accurate dates for 2025-2026
-const getScheduledEvents = (): CalendarEvent[] => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const events: CalendarEvent[] = [];
-
-  // FOMC Meeting Dates 2025-2026 (Federal Reserve decisions)
-  const fomcDates = [
-    { date: new Date(2025, 0, 29), time: "14:00 EST" },
-    { date: new Date(2025, 2, 19), time: "14:00 EST" },
-    { date: new Date(2025, 4, 7), time: "14:00 EST" },
-    { date: new Date(2025, 5, 18), time: "14:00 EST" },
-    { date: new Date(2025, 6, 30), time: "14:00 EST" },
-    { date: new Date(2025, 8, 17), time: "14:00 EST" },
-    { date: new Date(2025, 10, 5), time: "14:00 EST" },
-    { date: new Date(2025, 11, 17), time: "14:00 EST" },
-    { date: new Date(2026, 0, 28), time: "14:00 EST" },
-    { date: new Date(2026, 2, 18), time: "14:00 EST" },
-    { date: new Date(2026, 4, 6), time: "14:00 EST" },
-    { date: new Date(2026, 5, 17), time: "14:00 EST" },
-    { date: new Date(2026, 6, 29), time: "14:00 EST" },
-    { date: new Date(2026, 8, 16), time: "14:00 EST" },
-    { date: new Date(2026, 10, 4), time: "14:00 EST" },
-    { date: new Date(2026, 11, 16), time: "14:00 EST" },
-  ];
-
-  fomcDates.forEach((fomc, i) => {
-    if (fomc.date >= now) {
-      events.push({
-        id: `fomc-${i}`,
-        event: "FOMC Interest Rate Decision",
-        date: fomc.date,
-        time: fomc.time,
-        impact: "high",
-        category: "Federal Reserve",
-        description: "Federal Reserve rate decision - High market impact expected",
-        countdown: getCountdown(fomc.date),
-      });
-    }
-  });
-
-  // CPI Release Dates 2025-2026
-  const cpiDates = [
-    { date: new Date(2025, 0, 15), time: "08:30 EST" },
-    { date: new Date(2025, 1, 12), time: "08:30 EST" },
-    { date: new Date(2025, 2, 12), time: "08:30 EST" },
-    { date: new Date(2025, 3, 10), time: "08:30 EST" },
-    { date: new Date(2025, 4, 13), time: "08:30 EST" },
-    { date: new Date(2025, 5, 11), time: "08:30 EST" },
-    { date: new Date(2025, 6, 11), time: "08:30 EST" },
-    { date: new Date(2025, 7, 12), time: "08:30 EST" },
-    { date: new Date(2025, 8, 10), time: "08:30 EST" },
-    { date: new Date(2025, 9, 14), time: "08:30 EST" },
-    { date: new Date(2025, 10, 13), time: "08:30 EST" },
-    { date: new Date(2025, 11, 10), time: "08:30 EST" },
-    { date: new Date(2026, 0, 14), time: "08:30 EST" },
-    { date: new Date(2026, 1, 11), time: "08:30 EST" },
-    { date: new Date(2026, 2, 11), time: "08:30 EST" },
-    { date: new Date(2026, 3, 14), time: "08:30 EST" },
-    { date: new Date(2026, 4, 12), time: "08:30 EST" },
-    { date: new Date(2026, 5, 10), time: "08:30 EST" },
-    { date: new Date(2026, 6, 14), time: "08:30 EST" },
-    { date: new Date(2026, 7, 12), time: "08:30 EST" },
-    { date: new Date(2026, 8, 16), time: "08:30 EST" },
-    { date: new Date(2026, 9, 13), time: "08:30 EST" },
-    { date: new Date(2026, 10, 12), time: "08:30 EST" },
-    { date: new Date(2026, 11, 9), time: "08:30 EST" },
-  ];
-
-  cpiDates.forEach((cpi, i) => {
-    if (cpi.date >= now) {
-      events.push({
-        id: `cpi-${i}`,
-        event: "US CPI Inflation Data",
-        date: cpi.date,
-        time: cpi.time,
-        impact: "high",
-        category: "Economic Data",
-        description: "Consumer Price Index release - Major market mover",
-        countdown: getCountdown(cpi.date),
-      });
-    }
-  });
-
-  // NFP (Non-Farm Payrolls) - First Friday of each month
-  const getNFPDate = (y: number, m: number): Date => {
-    const firstDay = new Date(y, m, 1);
-    const dayOfWeek = firstDay.getDay();
-    // Calculate days until first Friday (Friday = 5)
-    const daysUntilFriday = dayOfWeek <= 5 ? 5 - dayOfWeek : 7 - dayOfWeek + 5;
-    return new Date(y, m, 1 + daysUntilFriday);
-  };
-
-  for (let i = 0; i < 12; i++) {
-    const targetMonth = (month + i) % 12;
-    const targetYear = year + Math.floor((month + i) / 12);
-    const nfpDate = getNFPDate(targetYear, targetMonth);
-    if (nfpDate >= now) {
-      events.push({
-        id: `nfp-${targetYear}-${targetMonth}`,
-        event: "US Non-Farm Payrolls",
-        date: nfpDate,
-        time: "08:30 EST",
-        impact: "high",
-        category: "Employment",
-        description: "Monthly jobs report - High volatility expected",
-        countdown: getCountdown(nfpDate),
-      });
-    }
-  }
-
-  // Weekly Jobless Claims (Every Thursday at 08:30 EST)
-  const getNextThursdays = (count: number): Date[] => {
-    const thursdays: Date[] = [];
-    let daysUntilThursday = (4 - now.getDay() + 7) % 7;
-    // If today is Thursday, start from today (the filter will handle if it's past)
-    if (daysUntilThursday === 0) {
-      daysUntilThursday = 0;
-    }
-    for (let i = 0; i < count; i++) {
-      thursdays.push(addDays(now, daysUntilThursday + i * 7));
-    }
-    return thursdays;
-  };
-
-  getNextThursdays(8).forEach((thursdayDate, i) => {
-    if (thursdayDate >= now) {
-      events.push({
-        id: `jobless-${i}`,
-        event: "Weekly Jobless Claims",
-        date: thursdayDate,
-        time: "08:30 EST",
-        impact: "medium",
-        category: "Employment",
-        description: "Weekly unemployment claims data",
-        countdown: getCountdown(thursdayDate),
-      });
-    }
-  });
-
-  // Options Expiry (3rd Friday of each month)
-  const getThirdFriday = (y: number, m: number): Date => {
-    const firstDay = new Date(y, m, 1);
-    const dayOfWeek = firstDay.getDay();
-    // Calculate days until first Friday (Friday = 5)
-    const daysUntilFriday = dayOfWeek <= 5 ? 5 - dayOfWeek : 7 - dayOfWeek + 5;
-    // Third Friday is 14 days after the first Friday
-    return new Date(y, m, 1 + daysUntilFriday + 14);
-  };
-
-  for (let i = 0; i < 6; i++) {
-    const targetMonth = (month + i) % 12;
-    const targetYear = year + Math.floor((month + i) / 12);
-    const expiryDate = getThirdFriday(targetYear, targetMonth);
-    if (expiryDate >= now) {
-      const isQuarterly = [2, 5, 8, 11].includes(targetMonth);
-      events.push({
-        id: `opex-${targetYear}-${targetMonth}`,
-        event: isQuarterly ? "Quarterly Options Expiry" : "Monthly Options Expiry",
-        date: expiryDate,
-        time: "16:00 EST",
-        impact: isQuarterly ? "high" : "medium",
-        category: "Derivatives",
-        description: isQuarterly
-          ? "Major quarterly expiry - Billions in contracts expire"
-          : "Monthly options expiry - Increased volatility expected",
-        countdown: getCountdown(expiryDate),
-      });
-    }
-  }
-
-  // Bitcoin Halving (Approximate - next one around April 2028)
-  const btcHalvingDate = new Date(2028, 3, 15);
-  if (btcHalvingDate >= now) {
-    events.push({
-      id: "btc-halving",
-      event: "Bitcoin Halving",
-      date: btcHalvingDate,
-      impact: "high",
-      category: "Crypto",
-      description: "Bitcoin block reward halves - Historically bullish catalyst",
-      countdown: getCountdown(btcHalvingDate),
-    });
-  }
-
-  // Sort by date
-  return events.sort((a, b) => a.date.getTime() - b.date.getTime());
-};
+const getScheduledEvents = (): CalendarEvent[] => [];
 
 // Calculate countdown string
 const getCountdown = (targetDate: Date): string => {
@@ -280,25 +93,14 @@ const NewsEventsCalendar = ({ crypto }: NewsEventsCalendarProps) => {
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [loading, setLoading] = useState(false);
-  const [events, setEvents] = useState<CalendarEvent[]>(() => getScheduledEvents());
-  const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [lastUpdate] = useState<Date | null>(null);
   
   // Smart notifications for imminent events
   const { sendNewsEventNotification } = useSmartNotifications();
   const notifiedEventsRef = useRef<Set<string>>(new Set());
 
-  // Load events
-  const loadEvents = useCallback(() => {
-    const scheduledEvents = getScheduledEvents();
-    setEvents(scheduledEvents);
-    setLastUpdate(new Date());
-  }, []);
-
-  useEffect(() => {
-    // Auto-refresh every 5 minutes
-    const interval = setInterval(loadEvents, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [loadEvents]);
+  // No live macro feed configured; do not generate calendar events.
 
   // Update countdowns every minute
   useEffect(() => {
@@ -619,7 +421,7 @@ const NewsEventsCalendar = ({ crypto }: NewsEventsCalendarProps) => {
                   </div>
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    No scheduled events for this date.
+                    No verified live economic-calendar provider is connected. Event dates are not estimated.
                   </p>
                 )}
               </div>

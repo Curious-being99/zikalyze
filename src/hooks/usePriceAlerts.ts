@@ -1,24 +1,22 @@
 import { useState, useEffect, useCallback } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { alertSound } from "@/lib/alertSound";
 import { isSoundEnabled } from "@/hooks/useSettings";
 import { useAuth } from "@/hooks/useAuth";
 import { useSmartNotifications } from "@/hooks/useSmartNotifications";
 import { syncPriceAlertsForBackground } from "@/lib/background-price-monitor";
+import { createLocalId, readLocalJson, scopedStorageKey, writeLocalJson } from "@/lib/local-persistence";
 
 export interface PriceAlert {
-  id: string;
-  symbol: string;
-  name: string;
-  target_price: number;
-  condition: "above" | "below";
-  current_price_at_creation: number;
-  is_triggered: boolean;
-  triggered_at: string | null;
-  created_at: string;
-  user_id: string | null;
+  id: string; symbol: string; name: string; target_price: number;
+  condition: "above" | "below"; current_price_at_creation: number;
+  is_triggered: boolean; triggered_at: string | null; created_at: string; user_id: string | null;
 }
+const alertKey = (userId: string) => scopedStorageKey("price-alerts", userId);
+const historyKey = (userId: string) => scopedStorageKey("price-alert-history", userId);
+export const readTriggeredPriceAlerts = (userId: string): PriceAlert[] =>
+  readLocalJson<PriceAlert[]>(historyKey(userId), []);
+export const clearTriggeredPriceAlerts = (userId: string): void => writeLocalJson(historyKey(userId), []);
 
 export const usePriceAlerts = () => {
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
@@ -26,265 +24,72 @@ export const usePriceAlerts = () => {
   const { user } = useAuth();
   const { sendPriceAlertNotification, checkPriceMovement } = useSmartNotifications();
 
-  // Request notification permission on mount (needed for toast and push notifications)
   useEffect(() => {
     if ("Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission();
+      Notification.requestPermission().catch(() => undefined);
     }
   }, []);
 
-  // Fetch alerts from database
   const fetchAlerts = useCallback(async () => {
-    if (!user) {
-      setAlerts([]);
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const { data, error } = await supabase
-        .from("price_alerts")
-        .select("*")
-        .eq("is_triggered", false)
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      if (error) {
-        console.error("Error fetching alerts:", error);
-        return;
-      }
-
-      const typedData = (data || []).map((item) => ({
-        ...item,
-        condition: item.condition as "above" | "below",
-      }));
-      setAlerts(typedData);
-      
-      // Sync alerts to localStorage for background monitoring on Android
-      // This allows the background task to check alerts when app is closed
-      syncPriceAlertsForBackground(
-        typedData
-          .filter(a => !a.is_triggered)
-          .map(a => ({
-            id: a.id,
-            symbol: a.symbol,
-            target_price: a.target_price,
-            condition: a.condition
-          }))
-      );
-    } catch (err) {
-      console.error("Error in fetchAlerts:", err);
-    } finally {
-      setLoading(false);
-    }
+    if (!user) { setAlerts([]); setLoading(false); return; }
+    const stored = readLocalJson<PriceAlert[]>(alertKey(user.id), []);
+    setAlerts(stored.filter(a => !a.is_triggered).sort((a,b) => b.created_at.localeCompare(a.created_at)));
+    syncPriceAlertsForBackground(stored.filter(a => !a.is_triggered).map(a => ({
+      id:a.id, symbol:a.symbol, target_price:a.target_price, condition:a.condition
+    })));
+    setLoading(false);
   }, [user]);
 
-  // Subscribe to realtime changes
-  useEffect(() => {
-    fetchAlerts();
+  useEffect(() => { void fetchAlerts(); }, [fetchAlerts]);
 
-    if (!user) return;
-
-    const channel = supabase
-      .channel("price-alerts-changes")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "price_alerts",
-          filter: `user_id=eq.${user.id}`,
-        },
-        () => {
-          fetchAlerts();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [fetchAlerts, user]);
-
-  // Create a new alert
-  const createAlert = async (
-    symbol: string,
-    name: string,
-    targetPrice: number,
-    condition: "above" | "below",
-    currentPrice: number
-  ): Promise<boolean> => {
-    if (!user) {
-      toast.error("Please sign in to create alerts");
-      return false;
+  const createAlert = async (symbol:string,name:string,targetPrice:number,condition:"above"|"below",currentPrice:number):Promise<boolean> => {
+    if (!user) { toast.error("Please sign in to create alerts"); return false; }
+    if (!Number.isFinite(targetPrice) || targetPrice <= 0 || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+      toast.error("Enter valid positive target and current prices"); return false;
     }
-
-    try {
-      const { error } = await supabase.from("price_alerts").insert({
-        symbol: symbol.toUpperCase(),
-        name,
-        target_price: targetPrice,
-        condition,
-        current_price_at_creation: currentPrice,
-        user_id: user.id,
-      });
-
-      if (error) {
-        console.error("Error creating alert:", error);
-        toast.error("Failed to create alert");
-        return false;
-      }
-
-      toast.success(
-        `Alert set for ${symbol.toUpperCase()} ${condition} $${targetPrice.toLocaleString()}`
-      );
-      return true;
-    } catch (err) {
-      console.error("Error in createAlert:", err);
-      toast.error("Failed to create alert");
-      return false;
-    }
+    const stored=readLocalJson<PriceAlert[]>(alertKey(user.id),[]);
+    const alert:PriceAlert={id:createLocalId(),symbol:symbol.trim().toUpperCase(),name,target_price:targetPrice,condition,
+      current_price_at_creation:currentPrice,is_triggered:false,triggered_at:null,created_at:new Date().toISOString(),user_id:user.id};
+    if(!writeLocalJson(alertKey(user.id),[alert,...stored])) { toast.error("Could not save alert on this device"); return false; }
+    await fetchAlerts();
+    toast.success(`Alert set for ${alert.symbol} ${condition} ${targetPrice.toLocaleString()}`);
+    return true;
   };
 
-  // Remove an alert permanently
-  const removeAlert = async (alertId: string): Promise<boolean> => {
-    if (!user) {
-      toast.error("Please sign in to remove alerts");
-      return false;
-    }
-
-    try {
-      const { error } = await supabase
-        .from("price_alerts")
-        .delete()
-        .eq("id", alertId)
-        .eq("user_id", user.id);
-
-      if (error) {
-        console.error("Error removing alert:", error);
-        toast.error("Failed to remove alert");
-        return false;
-      }
-
-      // Immediately update local state for instant UI feedback
-      setAlerts((prev) => prev.filter((a) => a.id !== alertId));
-      
-      toast.info("Alert permanently deleted");
-      return true;
-    } catch (err) {
-      console.error("Error in removeAlert:", err);
-      toast.error("Failed to remove alert");
-      return false;
-    }
+  const removeAlert = async (alertId:string):Promise<boolean> => {
+    if(!user) { toast.error("Please sign in to remove alerts"); return false; }
+    const stored=readLocalJson<PriceAlert[]>(alertKey(user.id),[]);
+    if(!writeLocalJson(alertKey(user.id),stored.filter(a=>a.id!==alertId))) { toast.error("Could not remove alert"); return false; }
+    await fetchAlerts(); toast.info("Alert deleted from this device"); return true;
   };
 
-  // Check prices and trigger alerts
-  const checkAlerts = useCallback(
-    async (prices: { symbol: string; current_price: number; price_change_percentage_24h?: number; total_volume?: number }[]) => {
-      if (prices.length === 0) return;
+  const checkAlerts = useCallback(async (prices:{symbol:string;current_price:number;price_change_percentage_24h?:number;total_volume?:number}[]) => {
+    if(!user || prices.length===0) return;
+    for(const crypto of prices) if(Number.isFinite(crypto.current_price)&&crypto.current_price>0&&crypto.price_change_percentage_24h!==undefined) {
+      await checkPriceMovement(crypto.symbol.toUpperCase(),crypto.current_price,crypto.price_change_percentage_24h,crypto.total_volume||0);
+    }
+    const stored=readLocalJson<PriceAlert[]>(alertKey(user.id),[]);
+    const triggered:PriceAlert[]=[];
+    for(const alert of stored.filter(a=>!a.is_triggered)) {
+      const crypto=prices.find(p=>p.symbol.toUpperCase()===alert.symbol.toUpperCase());
+      if(!crypto||!Number.isFinite(crypto.current_price)||crypto.current_price<=0) continue;
+      const hit=alert.condition==="above"?crypto.current_price>=alert.target_price:crypto.current_price<=alert.target_price;
+      if(!hit) continue;
+      triggered.push({...alert,is_triggered:true,triggered_at:new Date().toISOString()});
+      try { if(isSoundEnabled()){alertSound.unlock();await alertSound.playAlertSound();} } catch(e){console.warn("Alert sound unavailable",e);}
+      await sendPriceAlertNotification(alert.symbol,alert.target_price,crypto.current_price,alert.condition);
+      toast.success(`🎯 ${alert.symbol} hit ${crypto.current_price.toLocaleString()} (target: ${alert.condition} ${alert.target_price.toLocaleString()})`,{duration:6000});
+    }
+    if(triggered.length) {
+      const ids=new Set(triggered.map(a=>a.id));
+      const active=stored.filter(a=>!ids.has(a.id));
+      const history=[...triggered,...readTriggeredPriceAlerts(user.id)].slice(0,200);
+      writeLocalJson(alertKey(user.id),active);
+      writeLocalJson(historyKey(user.id),history);
+      setAlerts(active);
+      syncPriceAlertsForBackground(active.map(a=>({id:a.id,symbol:a.symbol,target_price:a.target_price,condition:a.condition})));
+    }
+  },[user,sendPriceAlertNotification,checkPriceMovement]);
 
-      // Check for significant price movements on all tracked cryptos
-      for (const crypto of prices) {
-        if (crypto.current_price && crypto.price_change_percentage_24h !== undefined) {
-          await checkPriceMovement(
-            crypto.symbol.toUpperCase(),
-            crypto.current_price,
-            crypto.price_change_percentage_24h,
-            crypto.total_volume || 0
-          );
-        }
-      }
-
-      if (alerts.length === 0) return;
-
-      const triggeredAlerts: PriceAlert[] = [];
-
-      for (const alert of alerts) {
-        // Normalize symbol comparison - alerts store uppercase, prices might be lowercase
-        const alertSymbol = alert.symbol.toUpperCase();
-        const crypto = prices.find(
-          (p) => p.symbol.toUpperCase() === alertSymbol
-        );
-        
-        if (!crypto || !crypto.current_price) continue;
-
-        const currentPrice = crypto.current_price;
-        let shouldTrigger = false;
-
-        if (alert.condition === "above" && currentPrice >= alert.target_price) {
-          shouldTrigger = true;
-        } else if (
-          alert.condition === "below" &&
-          currentPrice <= alert.target_price
-        ) {
-          shouldTrigger = true;
-        }
-
-        if (shouldTrigger) {
-          triggeredAlerts.push(alert);
-
-          // Play alert sound if enabled
-          try {
-            if (isSoundEnabled()) {
-              // Ensure audio context is unlocked before playing
-              alertSound.unlock();
-              await alertSound.playAlertSound();
-            }
-          } catch (err) {
-            console.error("Error playing alert sound:", err);
-          }
-
-          // Send push notification via service worker (handles both push and local display)
-          // This is the single source of notification - avoids duplicates
-          await sendPriceAlertNotification(
-            alert.symbol,
-            alert.target_price,
-            currentPrice,
-            alert.condition
-          );
-          
-          // Note: Browser notification is now handled by the service worker via sendPriceAlertNotification
-          // to prevent duplicate notifications (previously we had both push AND browser notification)
-
-          // Show toast notification (auto-dismisses after 6 seconds)
-          toast.success(
-            `🎯 ${alert.symbol} hit $${currentPrice.toLocaleString()} (target: ${alert.condition} $${alert.target_price.toLocaleString()})`,
-            {
-              duration: 6000,
-            }
-          );
-
-          // Mark as triggered in database
-          try {
-            await supabase
-              .from("price_alerts")
-              .update({
-                is_triggered: true,
-                triggered_at: new Date().toISOString(),
-              })
-              .eq("id", alert.id);
-          } catch (err) {
-            console.error("Error updating alert in database:", err);
-          }
-        }
-      }
-
-      if (triggeredAlerts.length > 0) {
-        // Remove triggered alerts from local state
-        setAlerts((prev) =>
-          prev.filter((a) => !triggeredAlerts.find((t) => t.id === a.id))
-        );
-      }
-    },
-    [alerts, sendPriceAlertNotification, checkPriceMovement]
-  );
-
-  return {
-    alerts,
-    loading,
-    createAlert,
-    removeAlert,
-    checkAlerts,
-    refetch: fetchAlerts,
-  };
+  return {alerts,loading,createAlert,removeAlert,checkAlerts,refetch:fetchAlerts};
 };

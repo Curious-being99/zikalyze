@@ -5,7 +5,6 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { supabase } from '@/integrations/supabase/client';
 import { safeFetch } from '@/lib/fetchWithRetry';
 
 export type Timeframe = '15m' | '1h' | '4h' | '1d';
@@ -83,7 +82,7 @@ const BINANCE_INTERVALS: Record<Timeframe, string> = {
 
 // CryptoCompare interval mapping (RELIABLE OHLCV fallback)
 const CRYPTOCOMPARE_ENDPOINTS: Record<Timeframe, { endpoint: string; limit: number }> = {
-  '15m': { endpoint: 'histominute', limit: 48 },  // 48 minutes, will aggregate to 15m
+  '15m': { endpoint: 'histominute', limit: 720 }, // 12 hours of 1m candles -> 48 complete 15m bars
   '1h': { endpoint: 'histohour', limit: 24 },
   '4h': { endpoint: 'histohour', limit: 96 },     // 96 hours, will aggregate to 4h
   '1d': { endpoint: 'histoday', limit: 30 },
@@ -245,25 +244,27 @@ const findSupportResistance = (candles: CandleData[]): { support: number; resist
   };
 };
 
-// Group hourly candles into 4h
+// Aggregate only complete UTC-aligned four-hour buckets.
 const groupInto4hCandles = (hourlyCandles: CandleData[]): CandleData[] => {
-  const grouped: CandleData[] = [];
-  
-  for (let i = 0; i < hourlyCandles.length; i += 4) {
-    const chunk = hourlyCandles.slice(i, i + 4);
-    if (chunk.length === 0) continue;
-    
-    grouped.push({
-      timestamp: chunk[0].timestamp,
-      open: chunk[0].open,
-      high: Math.max(...chunk.map(c => c.high)),
-      low: Math.min(...chunk.map(c => c.low)),
-      close: chunk[chunk.length - 1].close,
-      volume: chunk.reduce((sum, c) => sum + c.volume, 0),
-    });
+  const buckets = new Map<number, CandleData[]>();
+  const bucketMs = 4 * 60 * 60 * 1000;
+  for (const candle of hourlyCandles) {
+    const bucket = Math.floor(candle.timestamp / bucketMs) * bucketMs;
+    const items = buckets.get(bucket) ?? [];
+    items.push(candle);
+    buckets.set(bucket, items);
   }
-  
-  return grouped;
+  return [...buckets.entries()]
+    .filter(([, items]) => items.length === 4)
+    .sort(([a], [b]) => a - b)
+    .map(([timestamp, items]) => ({
+      timestamp,
+      open: items[0].open,
+      high: Math.max(...items.map(c => c.high)),
+      low: Math.min(...items.map(c => c.low)),
+      close: items[items.length - 1].close,
+      volume: items.reduce((sum, c) => sum + c.volume, 0),
+    }));
 };
 
 export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
@@ -286,36 +287,6 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
   const mountedRef = useRef(true);
   const refreshIntervalRef = useRef<number | null>(null);
   
-  // Fetch from Edge Function (PRIMARY - bypasses CORS, uses Binance/Bybit/OKX)
-  const fetchFromEdgeFunction = useCallback(async (
-    symbol: string,
-    timeframe: Timeframe
-  ): Promise<CandleData[] | null> => {
-    try {
-      const config = TIMEFRAME_CONFIG[timeframe];
-      const interval = BINANCE_INTERVALS[timeframe];
-      
-      const { data, error } = await supabase.functions.invoke('crypto-candles', {
-        body: { symbol, interval, limit: config.candleCount }
-      });
-      
-      if (error) {
-        console.log(`[MTF] Edge function error for ${symbol}:`, error);
-        return null;
-      }
-      
-      if (data?.candles && Array.isArray(data.candles) && data.candles.length >= 5) {
-        console.log(`[MTF] ${timeframe} loaded from ${data.source}: ${data.candles.length} candles`);
-        return data.candles;
-      }
-      
-      return null;
-    } catch (e) {
-      console.log(`[MTF] Edge function failed for ${symbol}:`, e);
-      return null;
-    }
-  }, []);
-
   // Fetch from CryptoCompare API (RELIABLE - proper OHLCV data)
   const fetchFromCryptoCompare = useCallback(async (
     symbol: string,
@@ -337,15 +308,28 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
         return null;
       }
       
-      let candles: CandleData[] = result.Data.Data.map((point: { time: number; open: number; high: number; low: number; close: number; volumeto: number }) => ({
-        timestamp: point.time * 1000,
-        open: point.open,
-        high: point.high,
-        low: point.low,
-        close: point.close,
-        volume: point.volumeto,
-      }));
-      
+      let candles: CandleData[] = result.Data.Data
+        .map((point: { time: number; open: number; high: number; low: number; close: number; volumeto: number }) => ({
+          timestamp: point.time * 1000,
+          open: point.open,
+          high: point.high,
+          low: point.low,
+          close: point.close,
+          volume: point.volumeto,
+        }))
+        .filter((candle: CandleData) =>
+          Number.isFinite(candle.timestamp) &&
+          [candle.open, candle.high, candle.low, candle.close, candle.volume].every(Number.isFinite) &&
+          candle.open > 0 && candle.high > 0 && candle.low > 0 && candle.close > 0 &&
+          candle.volume >= 0 &&
+          candle.low <= Math.min(candle.open, candle.close) &&
+          candle.high >= Math.max(candle.open, candle.close)
+        )
+        .sort((a: CandleData, b: CandleData) => a.timestamp - b.timestamp)
+        .filter((candle: CandleData, index: number, all: CandleData[]) =>
+          index === 0 || candle.timestamp !== all[index - 1].timestamp
+        );
+
       // Aggregate for 15m (from 1m data) and 4h (from 1h data)
       if (timeframe === '15m') {
         candles = groupCandles(candles, 15);
@@ -359,22 +343,28 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
     }
   }, []);
 
-  // Group candles by period
+  // Aggregate only complete UTC-aligned 15-minute buckets. Grouping by array
+  // position can silently create candles that straddle real market intervals.
   const groupCandles = (candles: CandleData[], periodSize: number): CandleData[] => {
-    const grouped: CandleData[] = [];
-    for (let i = 0; i < candles.length; i += periodSize) {
-      const chunk = candles.slice(i, i + periodSize);
-      if (chunk.length === 0) continue;
-      grouped.push({
-        timestamp: chunk[0].timestamp,
-        open: chunk[0].open,
-        high: Math.max(...chunk.map(c => c.high)),
-        low: Math.min(...chunk.map(c => c.low)),
-        close: chunk[chunk.length - 1].close,
-        volume: chunk.reduce((sum, c) => sum + c.volume, 0),
-      });
+    const buckets = new Map<number, CandleData[]>();
+    const bucketMs = periodSize * 60 * 1000;
+    for (const candle of candles) {
+      const bucket = Math.floor(candle.timestamp / bucketMs) * bucketMs;
+      const items = buckets.get(bucket) ?? [];
+      items.push(candle);
+      buckets.set(bucket, items);
     }
-    return grouped;
+    return [...buckets.entries()]
+      .filter(([, items]) => items.length === periodSize)
+      .sort(([a], [b]) => a - b)
+      .map(([timestamp, items]) => ({
+        timestamp,
+        open: items[0].open,
+        high: Math.max(...items.map(c => c.high)),
+        low: Math.min(...items.map(c => c.low)),
+        close: items[items.length - 1].close,
+        volume: items.reduce((sum, c) => sum + c.volume, 0),
+      }));
   };
 
   // Main fetch function with fallback chain
@@ -385,15 +375,10 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
     try {
       let candles: CandleData[] | null = null;
       
-      // 1. Try Edge Function first (bypasses CORS, uses Binance/Bybit/OKX)
-      candles = await fetchFromEdgeFunction(symbol, timeframe);
-      
-      // 2. Fallback to CryptoCompare (reliable OHLCV data)
-      if (!candles || candles.length < 5) {
-        candles = await fetchFromCryptoCompare(symbol, timeframe);
-        if (candles && candles.length >= 5) {
-          console.log(`[MTF] ${timeframe} loaded from CryptoCompare fallback: ${candles.length} candles`);
-        }
+      // Fetch actual OHLCV directly from CryptoCompare; no Supabase dependency.
+      candles = await fetchFromCryptoCompare(symbol, timeframe);
+      if (candles && candles.length >= 5) {
+        console.log(`[MTF] ${timeframe} loaded from CryptoCompare: ${candles.length} candles`);
       }
       
       // 3. No data available
@@ -401,7 +386,22 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
         console.log(`[MTF] ${timeframe} no data available for ${symbol}`);
         return null;
       }
-      
+
+      // A successful HTTP response is not enough: the latest completed candle
+      // must be recent for its interval before the frame can be called live.
+      const freshnessLimitMs: Record<Timeframe, number> = {
+        '15m': 45 * 60 * 1000,
+        '1h': 3 * 60 * 60 * 1000,
+        '4h': 8 * 60 * 60 * 1000,
+        '1d': 48 * 60 * 60 * 1000,
+      };
+      const latestCandleTime = candles[candles.length - 1].timestamp;
+      const candleAge = Date.now() - latestCandleTime;
+      if (!Number.isFinite(candleAge) || candleAge < -5 * 60 * 1000 || candleAge > freshnessLimitMs[timeframe]) {
+        console.warn(`[MTF] ${timeframe} candles are stale (${Math.round(candleAge / 60000)}m old)`);
+        return null;
+      }
+
       const closes = candles.map(c => c.close);
       const swings = detectSwingPoints(candles);
       const { support, resistance } = findSupportResistance(candles);
@@ -429,7 +429,7 @@ export function useMultiTimeframeData(symbol: string): MultiTimeframeData {
       console.log(`[MTF] ${timeframe} fetch error for ${symbol}:`, e);
       return null;
     }
-  }, [fetchFromEdgeFunction, fetchFromCryptoCompare]);
+  }, [fetchFromCryptoCompare]);
 
   const calculateConfluence = (analyses: Record<Timeframe, TimeframeAnalysis | null>) => {
     const valid = Object.values(analyses).filter(a => a !== null) as TimeframeAnalysis[];

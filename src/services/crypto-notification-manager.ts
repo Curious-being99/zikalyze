@@ -16,7 +16,6 @@
  */
 
 import { fcmService } from './fcm.service';
-import { supabase } from '@/integrations/supabase/client';
 
 /**
  * Notification preferences for a cryptocurrency
@@ -66,35 +65,8 @@ export class CryptoNotificationManager {
    */
   private async loadUserPreferences(): Promise<void> {
     if (!this.userId) return;
-
-    try {
-      const { data, error } = await supabase
-        .from('crypto_notification_preferences')
-        .select('*')
-        .eq('user_id', this.userId);
-
-      if (error) {
-        console.error('[CryptoNotificationManager] Error loading preferences:', error);
-        return;
-      }
-
-      if (data) {
-        data.forEach((pref: { symbol: string; enabled: boolean; price_alerts: boolean; volume_spikes: boolean; whale_activity: boolean; news_events: boolean }) => {
-          this.preferences.set(pref.symbol, {
-            symbol: pref.symbol,
-            enabled: pref.enabled,
-            priceAlerts: pref.price_alerts,
-            volumeSpikes: pref.volume_spikes,
-            whaleActivity: pref.whale_activity,
-            newsEvents: pref.news_events
-          });
-        });
-
-        console.log(`[CryptoNotificationManager] Loaded preferences for ${data.length} cryptocurrencies`);
-      }
-    } catch (error) {
-      console.error('[CryptoNotificationManager] Error loading preferences:', error);
-    }
+    // Preferences are held in this manager's in-memory map in standalone mode.
+    // No remote account store is configured.
   }
 
   /**
@@ -146,27 +118,6 @@ export class CryptoNotificationManager {
 
       const updated = { ...existing, ...preferences };
       this.preferences.set(symbol, updated);
-
-      // Save to database
-      const { error } = await supabase
-        .from('crypto_notification_preferences')
-        .upsert({
-          user_id: this.userId,
-          symbol: symbol,
-          enabled: updated.enabled,
-          price_alerts: updated.priceAlerts,
-          volume_spikes: updated.volumeSpikes,
-          whale_activity: updated.whaleActivity,
-          news_events: updated.newsEvents,
-          updated_at: new Date().toISOString()
-        }, {
-          onConflict: 'user_id,symbol'
-        });
-
-      if (error) {
-        console.error('[CryptoNotificationManager] Error saving preference:', error);
-        return false;
-      }
 
       // Subscribe/unsubscribe from FCM topic
       const topic = `${symbol.toLowerCase()}-alerts`;

@@ -5,7 +5,6 @@
 // Supports multiple exchanges: Binance, Bybit, OKX, CryptoCompare
 // ═══════════════════════════════════════════════════════════════════════════════
 
-import { supabase } from '@/integrations/supabase/client';
 import { ChartTrendInput, TimeframeAnalysisInput, MultiTimeframeInput } from './types';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -69,7 +68,7 @@ export interface ChartAnalysisResult {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 function calculateEMA(prices: number[], period: number): number {
-  if (prices.length < period) return prices[prices.length - 1] || 0;
+  if (prices.length < period) return Number.NaN;
   
   const multiplier = 2 / (period + 1);
   let ema = prices.slice(0, period).reduce((a, b) => a + b, 0) / period;
@@ -88,7 +87,7 @@ function calculateSMA(prices: number[], period: number): number {
 }
 
 function calculateRSI(prices: number[], period: number = 14): number {
-  if (prices.length < period + 1) return 50;
+  if (prices.length < period + 1) return Number.NaN;
   
   let gains = 0;
   let losses = 0;
@@ -134,7 +133,7 @@ function calculateBollingerBands(prices: number[], period: number = 20, stdDev: 
   const sma = calculateSMA(prices, period);
   
   if (prices.length < period) {
-    return { upper: sma * 1.02, middle: sma, lower: sma * 0.98 };
+    return { upper: Number.NaN, middle: Number.NaN, lower: Number.NaN };
   }
   
   const slice = prices.slice(-period);
@@ -150,7 +149,7 @@ function calculateBollingerBands(prices: number[], period: number = 20, stdDev: 
 }
 
 function calculateATR(candles: CandleData[], period: number = 14): number {
-  if (candles.length < period + 1) return 0;
+  if (candles.length < period + 1) return Number.NaN;
   
   const trueRanges: number[] = [];
   
@@ -312,26 +311,64 @@ export async function fetchCandles(
   interval: ChartInterval = '1h',
   limit: number = 100
 ): Promise<ChartAPIResponse | null> {
+  const pair = `${symbol.replace(/[^A-Z0-9]/gi, '').toUpperCase()}USDT`;
+  const supported: ChartInterval[] = ['1m','5m','15m','30m','1h','2h','4h','6h','12h','1d','1w'];
+  if (!supported.includes(interval) || !/^[A-Z0-9]{2,20}USDT$/.test(pair)) return null;
+  const validateCandles = (candles: CandleData[]): CandleData[] => candles.filter(k =>
+    Number.isFinite(k.timestamp) && Number.isFinite(k.open) && Number.isFinite(k.high) &&
+    Number.isFinite(k.low) && Number.isFinite(k.close) && Number.isFinite(k.volume) &&
+    k.timestamp > 0 && k.open > 0 && k.close > 0 &&
+    k.high >= Math.max(k.open, k.close) && k.low <= Math.min(k.open, k.close) && k.volume >= 0
+  );
+
+  // First choice: direct exchange OHLCV. Unsupported pairs must not terminate
+  // the lookup; use the cross-exchange aggregator below for broader coverage.
   try {
-    const { data, error } = await supabase.functions.invoke('crypto-candles', {
-      body: { symbol: symbol.toUpperCase(), interval, limit }
-    });
-    
-    if (error) {
-      console.error(`[ChartAPI] Edge function error for ${symbol}:`, error);
-      return null;
+    const response = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=${interval}&limit=${Math.min(1000, Math.max(50, limit))}`, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+    if (response.ok) {
+      const rows = await response.json();
+      if (Array.isArray(rows)) {
+        const valid = validateCandles(rows.map((row: unknown[]) => ({
+          timestamp: Number(row[0]), open: Number(row[1]), high: Number(row[2]),
+          low: Number(row[3]), close: Number(row[4]), volume: Number(row[5])
+        })));
+        if (valid.length >= 50) {
+          const age = Date.now() - valid[valid.length - 1].timestamp;
+          const intervalMs: Record<ChartInterval, number> = {
+            '1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,
+            '2h':7200000,'4h':14400000,'6h':21600000,'12h':43200000,'1d':86400000,'1w':604800000
+          };
+          if (age >= -intervalMs[interval] && age <= intervalMs[interval] * 2) {
+            return { symbol: pair, interval, source: 'Binance Spot REST', count: valid.length, candles: valid, timestamp: Date.now() };
+          }
+        }
+      }
     }
-    
-    if (data?.candles && Array.isArray(data.candles) && data.candles.length > 0) {
-      console.log(`[ChartAPI] ${symbol} ${interval} loaded from ${data.source}: ${data.candles.length} candles`);
-      return data as ChartAPIResponse;
-    }
-    
-    return null;
-  } catch (e) {
-    console.error(`[ChartAPI] Failed to fetch ${symbol}:`, e);
-    return null;
+  } catch (error) {
+    console.warn(`[ChartAPI] Binance OHLC unavailable for ${pair}; trying aggregated OHLCV:`, error);
   }
+
+  // Broad-coverage fallback: CryptoCompare aggregates OHLCV across supported
+  // venues/assets. These are real reported candles, not synthetic price bars.
+  try {
+    const aggregated = await fetchFromCryptoCompare(symbol, interval, Math.min(1000, Math.max(50, limit)));
+    if (aggregated) {
+      const valid = validateCandles(aggregated);
+      if (valid.length >= 50) {
+        const age = Date.now() - valid[valid.length - 1].timestamp;
+        const intervalMs: Record<ChartInterval, number> = {
+          '1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,
+          '2h':7200000,'4h':14400000,'6h':21600000,'12h':43200000,'1d':86400000,'1w':604800000
+        };
+        if (age >= -intervalMs[interval] && age <= intervalMs[interval] * 2) {
+          return { symbol: symbol.toUpperCase(), interval, source: 'CryptoCompare Aggregated OHLCV', count: valid.length, candles: valid, timestamp: Date.now() };
+        }
+      }
+    }
+  } catch (error) {
+    console.error(`[ChartAPI] Aggregated OHLCV fallback failed for ${symbol}:`, error);
+  }
+  return null;
 }
 
 /**
@@ -343,7 +380,7 @@ export async function fetchFromCryptoCompare(
   limit: number = 100
 ): Promise<CandleData[] | null> {
   try {
-    const endpoint = interval === '1d' ? 'histoday' : 
+    const endpoint = interval === '1d' || interval === '1w' ? 'histoday' : 
                      ['1h', '2h', '4h', '6h', '12h'].includes(interval) ? 'histohour' : 'histominute';
     
     const aggregate = interval === '15m' ? 15 : 
@@ -352,7 +389,7 @@ export async function fetchFromCryptoCompare(
                       interval === '2h' ? 2 :
                       interval === '4h' ? 4 :
                       interval === '6h' ? 6 :
-                      interval === '12h' ? 12 : 1;
+                      interval === '12h' ? 12 : interval === '1w' ? 7 : 1;
     
     const url = `https://min-api.cryptocompare.com/data/v2/${endpoint}?fsym=${symbol.toUpperCase()}&tsym=USD&limit=${limit}&aggregate=${aggregate}`;
     
@@ -384,68 +421,28 @@ export async function fetchFromCryptoCompare(
  * Fetch and analyze chart data for a given symbol and interval
  * Returns complete technical analysis with all indicators
  */
-export async function analyzeChart(
-  symbol: string,
-  interval: ChartInterval = '1h',
-  limit: number = 100
-): Promise<ChartAnalysisResult | null> {
-  // Try primary source (edge function)
+export async function analyzeChart(symbol: string, interval: ChartInterval = '1h', limit: number = 100): Promise<ChartAnalysisResult | null> {
   const response = await fetchCandles(symbol, interval, limit);
-  let source = response?.source || 'unknown';
-  let candles = response?.candles;
-  
-  // Fallback to CryptoCompare
-  if (!candles || candles.length < 10) {
-    candles = await fetchFromCryptoCompare(symbol, interval, limit);
-    if (candles) source = 'cryptocompare';
-  }
-  
-  if (!candles || candles.length < 10) {
-    console.log(`[ChartAPI] No data available for ${symbol} ${interval}`);
-    return null;
-  }
-  
-  const closes = candles.map(c => c.close);
-  const volumes = candles.map(c => c.volume);
-  
-  // Calculate all indicators
-  const ema9 = calculateEMA(closes, 9);
-  const ema21 = calculateEMA(closes, 21);
-  const ema50 = calculateEMA(closes, 50);
-  const sma20 = calculateSMA(closes, 20);
-  const sma50 = calculateSMA(closes, 50);
-  const sma200 = calculateSMA(closes, Math.min(200, closes.length));
-  const rsi = calculateRSI(closes, 14);
-  const macd = calculateMACD(closes);
-  const bollingerBands = calculateBollingerBands(closes, 20, 2);
-  const atr = calculateATR(candles, 14);
-  const volumeAvg = volumes.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, volumes.length);
-  const volumeRatio = volumeAvg > 0 ? volumes[volumes.length - 1] / volumeAvg : 1;
-  
-  // Analyze trend
-  const { trend, strength } = analyzeTrend(closes, ema9, ema21, rsi);
-  
-  // Detect market structure
-  const swings = detectSwingPoints(candles);
-  
-  return {
-    candles,
-    indicators: {
-      ema9, ema21, ema50,
-      sma20, sma50, sma200,
-      rsi, macd, bollingerBands,
-      atr, volumeAvg, volumeRatio
-    },
-    trend,
-    trendStrength: strength,
-    support: calculateSupport(candles),
-    resistance: calculateResistance(candles),
-    volumeTrend: analyzeVolumeTrend(candles),
-    priceVelocity: calculatePriceVelocity(candles),
-    ...swings,
-    source,
-    isLive: true
+  const candles = response?.candles;
+  if (!candles || candles.length < 50) return null;
+  const intervalMs: Record<ChartInterval,number> = {
+    '1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000,
+    '2h':7200000,'4h':14400000,'6h':21600000,'12h':43200000,'1d':86400000,'1w':604800000
   };
+  const candleAge = Date.now() - candles[candles.length-1].timestamp;
+  if (candleAge < -intervalMs[interval] || candleAge > intervalMs[interval]*2) return null;
+  const closes=candles.map(k=>k.close), volumes=candles.map(k=>k.volume);
+  const ema9=calculateEMA(closes,9),ema21=calculateEMA(closes,21),ema50=calculateEMA(closes,50);
+  const sma20=calculateSMA(closes,20),sma50=calculateSMA(closes,50),sma200=calculateSMA(closes,200);
+  const rsi=calculateRSI(closes,14),macd=calculateMACD(closes),bollingerBands=calculateBollingerBands(closes,20,2);
+  const atr=calculateATR(candles,14),volumeAvg=volumes.slice(-20).reduce((a,b)=>a+b,0)/20;
+  const volumeRatio=volumeAvg>0?volumes[volumes.length-1]/volumeAvg:Number.NaN;
+  if (![ema9,ema21,ema50,sma20,sma50,sma200,rsi,macd.macd,macd.signal,macd.histogram,atr,volumeAvg,volumeRatio].every(Number.isFinite)) return null;
+  const {trend,strength}=analyzeTrend(closes,ema9,ema21,rsi), swings=detectSwingPoints(candles);
+  return { candles, indicators:{ema9,ema21,ema50,sma20,sma50,sma200,rsi,macd,bollingerBands,atr,volumeAvg,volumeRatio},
+    trend,trendStrength:strength,support:calculateSupport(candles),resistance:calculateResistance(candles),
+    volumeTrend:analyzeVolumeTrend(candles),priceVelocity:calculatePriceVelocity(candles),...swings,
+    source:response.source,isLive:true };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
